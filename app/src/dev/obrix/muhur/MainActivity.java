@@ -3,12 +3,15 @@ package dev.obrix.muhur;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Outline;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.WebChromeClient;
@@ -27,8 +30,9 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
 
     private WebView web;
     private FrameLayout kok;
+    private FrameLayout videoKatman;
     private ImageView videoGorunum;
-    private FrameLayout.LayoutParams videoParams;
+    private ImageView kendiGorunum;
     private YerelSunucu sunucu;
     private Kopru kopru;
     private final Handler ana = new Handler(Looper.getMainLooper());
@@ -48,7 +52,9 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
         cek.kopruAyarla(kopru);
 
         web = new WebView(this);
-        web.setBackgroundColor(0xFF0D0C15);
+        // Saydam zemin: görüntülü aramada HTML'in arkasındaki yerel video katmanı görünür.
+        // Diğer ekranların zemini CSS'te (body) zaten opak koyu renk.
+        web.setBackgroundColor(0x00000000);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -67,28 +73,48 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
 
         kok = new FrameLayout(this);
         kok.setBackgroundColor(0xFF0D0C15);
-        kok.addView(web, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // ---- görüntülü arama katmanı: WebView'ın ALTINA eklenir ----
+        videoKatman = new FrameLayout(this);
+        videoKatman.setBackgroundColor(0xFF000000);
+        videoKatman.setVisibility(View.GONE);
+        // karşı taraf: tam ekran, kırpılmış (WhatsApp gibi)
         videoGorunum = new ImageView(this);
         videoGorunum.setBackgroundColor(0xFF000000);
-        videoGorunum.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        videoGorunum.setVisibility(View.GONE);
-        videoGorunum.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                videoGorunum.setVisibility(View.GONE);
-            }
-        });
-        videoParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0);
-        kok.addView(videoGorunum, videoParams);
+        videoGorunum.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        videoKatman.addView(videoGorunum, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // kendi kameramız: sağ üstte küçük pencere
+        kendiGorunum = new ImageView(this);
+        kendiGorunum.setBackgroundColor(0xFF111018);
+        kendiGorunum.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        kendiGorunum.setVisibility(View.GONE);
+        float yog = getResources().getDisplayMetrics().density;
+        FrameLayout.LayoutParams kp = new FrameLayout.LayoutParams(
+                Math.round(94 * yog), Math.round(130 * yog));
+        kp.gravity = Gravity.TOP | Gravity.END;
+        kp.topMargin = Math.round(30 * yog);
+        kp.rightMargin = Math.round(10 * yog);
+        try {
+            kendiGorunum.setClipToOutline(true);
+            kendiGorunum.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, Outline o) {
+                    if (v.getWidth() > 0 && v.getHeight() > 0) {
+                        o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), 12 * yog);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        videoKatman.addView(kendiGorunum, kp);
+        kok.addView(videoKatman, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        kok.addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(kok);
-        Goruntu.bagla(this, videoGorunum);
-        web.post(new Runnable() {
-            @Override
-            public void run() {
-                videoYenidenBoyutla();
-            }
-        });
+        Goruntu.bagla(this, videoKatman, videoGorunum, kendiGorunum);
 
         sunucu = new YerelSunucu(this);
         try {
@@ -112,13 +138,6 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
                 }
             }
         });
-    }
-
-    private void videoYenidenBoyutla() {
-        if (videoParams == null) return;
-        int h = getResources().getDisplayMetrics().heightPixels;
-        videoParams.height = Math.max(240, (int) (h * 0.52f));
-        videoGorunum.setLayoutParams(videoParams);
     }
 
     public static void izinIsteMikrofon() {
@@ -250,7 +269,6 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
     @Override
     public void onConfigurationChanged(Configuration yeni) {
         super.onConfigurationChanged(yeni);
-        videoYenidenBoyutla();
     }
 
     @Override

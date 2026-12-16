@@ -119,6 +119,7 @@ const document = {
   body: null,
 };
 document.body = yeniDugum('body');
+document.documentElement = yeniDugum('html');
 
 // index.html'deki gerçek id ve sınıfları tohumla (gerçek DOM'a yakın)
 (function () {
@@ -283,6 +284,18 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   sandbox.__olay({ olay: 'arama', veri: { durum: 'bitti', mesaj: 'Kapandı' } });
   await bekle(30);
   ok(getir('#arama-katman').classList.contains('gizli') === true, 'arama bitince katman kapandı');
+
+  // görüntülü arama bağlandı → html.video-arama (sayfa saydam olur, yerel video katmanı görünür)
+  sandbox.__olay({ olay: 'arama', veri: { durum: 'bagli', uid: 'ABCDE-FGHIJ', nick: 'Kartal',
+    video: true, mikrofon: true, kamera: true, hoparlor: true } });
+  await bekle(30);
+  ok(document.documentElement.classList.contains('video-arama') === true,
+    'görüntülü arama bağlandı → video-arama sınıfı');
+  ok(getir('#arama-katman').classList.contains('gizli') === false, 'görüntülü aramada düğmeler açık');
+  sandbox.__olay({ olay: 'arama', veri: { durum: 'bitti', mesaj: 'Kapandı' } });
+  await bekle(30);
+  ok(document.documentElement.classList.contains('video-arama') === false,
+    'arama bitince video-arama sınıfı kaldırıldı');
 
   // ---- güncelleme ekranı (GitHub Releases) ----
   sandbox.__olay({ olay: 'guncelleme', veri: { ok: true, guncel: false, surum: '1.3.1', mevcut: '1.3.0',

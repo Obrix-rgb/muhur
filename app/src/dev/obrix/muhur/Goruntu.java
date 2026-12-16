@@ -1,73 +1,115 @@
 package dev.obrix.muhur;
 
 import android.graphics.Bitmap;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
+
 import java.lang.ref.WeakReference;
 
-/* loaded from: /home/agora/work/apk/classes.dex */
+/**
+ * Görüntülü arama ekranı (yerel katman, WebView'ın ALTINDA).
+ *
+ * - Uzak taraf: tam ekran ImageView (CENTER_CROP — WhatsApp gibi büyük görüntü).
+ * - Kendi kameramız: sağ üstte küçük pencere (PiP), ön kamerada aynalanır.
+ *
+ * WebView'ın zemini saydam yapılır; JS, görüntülü arama bağlanınca body'ye
+ * "video-arama" sınıfını ekler → arayüzün arkasındaki bu katman görünür.
+ */
 public final class Goruntu {
-    private static WeakReference<ImageView> gorunum = new WeakReference<>(null);
     private static WeakReference<MainActivity> aktivite = new WeakReference<>(null);
+    private static WeakReference<FrameLayout> katman = new WeakReference<>(null);
+    private static WeakReference<ImageView> uzak = new WeakReference<>(null);
+    private static WeakReference<ImageView> kendi = new WeakReference<>(null);
 
     private Goruntu() {
     }
 
-    public static void bagla(MainActivity mainActivity, ImageView imageView) {
-        aktivite = new WeakReference<>(mainActivity);
-        gorunum = new WeakReference<>(imageView);
+    public static void bagla(MainActivity a, FrameLayout videoKatman, ImageView uzakGorunum,
+                             ImageView kendiGorunum) {
+        aktivite = new WeakReference<>(a);
+        katman = new WeakReference<>(videoKatman);
+        uzak = new WeakReference<>(uzakGorunum);
+        kendi = new WeakReference<>(kendiGorunum);
     }
 
+    /** Görüntülü arama bağlandı: video katmanı görünür. */
     public static void ac() {
-        MainActivity mainActivity = aktivite.get();
-        final ImageView imageView = gorunum.get();
-        if (mainActivity == null || imageView == null) {
-            return;
-        }
-        mainActivity.runOnUiThread(new Runnable() { // from class: dev.obrix.muhur.Goruntu$$ExternalSyntheticLambda0
-            @Override // java.lang.Runnable
-            public final void run() {
-                imageView.setVisibility(0);
+        MainActivity a = aktivite.get();
+        final FrameLayout k = katman.get();
+        if (a == null || k == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (k.getVisibility() != View.VISIBLE) k.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    /** Kendi kamera penceresi (sağ üstteki küçük kare). */
+    public static void kendiGoster(final boolean gorunur) {
+        MainActivity a = aktivite.get();
+        final ImageView v = kendi.get();
+        if (a == null || v == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (gorunur) {
+                    if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
+                } else {
+                    v.setImageDrawable(null);
+                    v.setVisibility(View.GONE);
+                }
+            }
+        });
+    }
+
+    /** Karşı taraftan gelen kare → büyük ekran. */
+    public static void kare(final Bitmap bmp) {
+        MainActivity a = aktivite.get();
+        final ImageView v = uzak.get();
+        if (a == null || v == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                v.setImageBitmap(bmp);
+                if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    /** Kendi kameramızdan gelen kare → küçük pencere. */
+    public static void kendiKare(final Bitmap bmp) {
+        MainActivity a = aktivite.get();
+        final ImageView v = kendi.get();
+        if (a == null || v == null) return;
+        final float ayna = Kamera.onMu() ? -1f : 1f;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                v.setScaleX(ayna);
+                v.setImageBitmap(bmp);
+                if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
             }
         });
     }
 
     public static void kapat() {
-        MainActivity mainActivity = aktivite.get();
-        final ImageView imageView = gorunum.get();
-        if (mainActivity == null || imageView == null) {
-            return;
-        }
-        mainActivity.runOnUiThread(new Runnable() { // from class: dev.obrix.muhur.Goruntu$$ExternalSyntheticLambda1
-            @Override // java.lang.Runnable
-            public final void run() {
-                Goruntu.lambda$kapat$1(imageView);
+        MainActivity a = aktivite.get();
+        final FrameLayout k = katman.get();
+        final ImageView v = uzak.get();
+        final ImageView kv = kendi.get();
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (v != null) v.setImageDrawable(null);
+                if (kv != null) {
+                    kv.setImageDrawable(null);
+                    kv.setVisibility(View.GONE);
+                }
+                if (k != null) k.setVisibility(View.GONE);
             }
         });
-    }
-
-    static /* synthetic */ void lambda$kapat$1(ImageView imageView) {
-        imageView.setImageDrawable(null);
-        imageView.setVisibility(8);
-    }
-
-    public static void kare(final Bitmap bitmap) {
-        MainActivity mainActivity = aktivite.get();
-        final ImageView imageView = gorunum.get();
-        if (mainActivity == null || imageView == null) {
-            return;
-        }
-        mainActivity.runOnUiThread(new Runnable() { // from class: dev.obrix.muhur.Goruntu$$ExternalSyntheticLambda2
-            @Override // java.lang.Runnable
-            public final void run() {
-                Goruntu.lambda$kare$2(imageView, bitmap);
-            }
-        });
-    }
-
-    static /* synthetic */ void lambda$kare$2(ImageView imageView, Bitmap bitmap) {
-        imageView.setImageBitmap(bitmap);
-        if (imageView.getVisibility() != 0) {
-            imageView.setVisibility(0);
-        }
     }
 }

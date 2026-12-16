@@ -39,7 +39,7 @@ public final class Medya {
     public static final byte TIP_KARE = 0x56;
     public static final byte TIP_YOKLAMA = 0x50;
     private static final byte[] YOKLAMA_ACIK = "OBX-PROBE-1".getBytes();
-    private static final int PARCA = 1200;
+    private static final int PARCA = 1000;
 
     private final DatagramSocket soket;
     private final byte[] anahtar;
@@ -58,6 +58,12 @@ public final class Medya {
         this.dinleyici = dinleyici;
         this.soket = new DatagramSocket(0);
         this.soket.setSoTimeout(0);
+        // Kare parçaları art arda geldiği için tamponları büyüt (varsayılan 64-212 KB taşıyor)
+        try {
+            this.soket.setReceiveBufferSize(1 << 20);
+            this.soket.setSendBufferSize(1 << 20);
+        } catch (Exception ignored) {
+        }
     }
 
     public int port() {
@@ -229,22 +235,32 @@ public final class Medya {
         }
     }
 
+    /**
+     * Kareyi parçalara böler ve gönderir. Son parça XOR eşliktir: tek bir parça
+     * kaybolursa alıcı kareyi yine de kurabilir (UDP'de geri gönderim yok).
+     */
     public void gonderKare(byte[] jpeg) {
         if (!calisiyor || jpeg == null || jpeg.length == 0) return;
-        int toplam = (jpeg.length + PARCA - 1) / PARCA;
+        int uzunluk = jpeg.length;
+        int veriParca = (uzunluk + PARCA - 1) / PARCA;
+        int toplam = veriParca + 1; // son parça eşlik
         if (toplam > 600) return;
         int kareId = (int) (System.nanoTime() & 0x7FFFFFFF);
-        byte[] nonce = Kripto.rastgele(12);
+        byte[] eslik = new byte[PARCA];
         for (int i = 0; i < toplam; i++) {
-            int bas = i * PARCA;
-            int son = Math.min(jpeg.length, bas + PARCA);
-            byte[] parca = Arrays.copyOfRange(jpeg, bas, son);
+            byte[] parca;
+            if (i < veriParca) {
+                int bas = i * PARCA;
+                int son = Math.min(uzunluk, bas + PARCA);
+                parca = Arrays.copyOfRange(jpeg, bas, son);
+                for (int k = 0; k < parca.length; k++) eslik[k] ^= parca[k];
+            } else {
+                parca = eslik;
+            }
             try {
-                byte[] n = new byte[12];
-                System.arraycopy(nonce, 0, n, 0, 12);
-                n[11] ^= (byte) i; // parça başına farklı nonce
+                byte[] n = Kripto.rastgele(12);
                 byte[] ct = Kripto.sifrele(anahtar, n, parca);
-                byte[] p = new byte[1 + 4 + 2 + 2 + 12 + ct.length];
+                byte[] p = new byte[1 + 4 + 2 + 2 + 4 + 12 + ct.length];
                 p[0] = TIP_KARE;
                 p[1] = (byte) (kareId >>> 24);
                 p[2] = (byte) (kareId >>> 16);
@@ -254,8 +270,12 @@ public final class Medya {
                 p[6] = (byte) i;
                 p[7] = (byte) (toplam >> 8);
                 p[8] = (byte) toplam;
-                System.arraycopy(n, 0, p, 9, 12);
-                System.arraycopy(ct, 0, p, 21, ct.length);
+                p[9] = (byte) (uzunluk >>> 24);
+                p[10] = (byte) (uzunluk >>> 16);
+                p[11] = (byte) (uzunluk >>> 8);
+                p[12] = (byte) uzunluk;
+                System.arraycopy(n, 0, p, 13, 12);
+                System.arraycopy(ct, 0, p, 25, ct.length);
                 yolla(p);
                 if ((i & 7) == 0) Thread.sleep(1); // ağ tamponu boğulmasın
             } catch (Exception ignored) {
@@ -297,8 +317,7 @@ public final class Medya {
         }
     }
 
-    private final java.util.Map<Integer, byte[][]> kareler = new java.util.HashMap<>();
-    private final java.util.Map<Integer, Integer> kareSayaci = new java.util.HashMap<>();
+    private final java.util.Map<Integer, Kare> kareler = new java.util.LinkedHashMap<>();
 
     private void isle(DatagramPacket p) {
         int n = p.getLength();
@@ -314,9 +333,9 @@ public final class Medya {
             nonce = Arrays.copyOfRange(d, 1, 13);
             ct = Arrays.copyOfRange(d, 13, n);
         } else if (tur == TIP_KARE) {
-            if (n < 22) return;
-            nonce = Arrays.copyOfRange(d, 9, 21);
-            ct = Arrays.copyOfRange(d, 21, n);
+            if (n < 26) return;
+            nonce = Arrays.copyOfRange(d, 13, 25);
+            ct = Arrays.copyOfRange(d, 25, n);
         } else {
             return;
         }
@@ -351,45 +370,87 @@ public final class Medya {
             int kareId = ((d[1] & 0xFF) << 24) | ((d[2] & 0xFF) << 16) | ((d[3] & 0xFF) << 8) | (d[4] & 0xFF);
             int i = ((d[5] & 0xFF) << 8) | (d[6] & 0xFF);
             int toplam = ((d[7] & 0xFF) << 8) | (d[8] & 0xFF);
-            if (toplam <= 0 || toplam > 600 || i >= toplam) return;
-            kareParcasi(kareId, i, toplam, acik);
+            int uzunluk = ((d[9] & 0xFF) << 24) | ((d[10] & 0xFF) << 16) | ((d[11] & 0xFF) << 8) | (d[12] & 0xFF);
+            if (toplam <= 1 || toplam > 600 || i >= toplam) return;
+            kareParcasi(kareId, i, toplam, uzunluk, acik);
         }
     }
 
-    private void kareParcasi(int kareId, int i, int toplam, byte[] parca) {
-        byte[][] dizi;
+    /** Bir karenin parça birikimi (son parça XOR eşlik). */
+    private static final class Kare {
+        byte[][] parca;
+        int toplam;
+        int uzunluk;
+    }
+
+    private void kareParcasi(int kareId, int i, int toplam, int uzunluk, byte[] parca) {
+        byte[] tam = null;
         synchronized (kareler) {
-            dizi = kareler.get(kareId);
-            if (dizi == null) {
-                if (kareler.size() > 10) {
-                    kareler.clear();
-                    kareSayaci.clear();
+            if (uzunluk <= 0 || uzunluk > (toplam - 1) * PARCA) return;
+            if (uzunluk <= (toplam - 2) * PARCA) return; // son veri parçası boş kalır
+            Kare k = kareler.get(kareId);
+            if (k == null) {
+                if (kareler.size() >= 8) {
+                    java.util.Iterator<Integer> it = kareler.keySet().iterator();
+                    if (it.hasNext()) {
+                        it.next();
+                        it.remove();
+                    }
                 }
-                dizi = new byte[toplam][];
-                kareler.put(kareId, dizi);
+                k = new Kare();
+                k.toplam = toplam;
+                k.uzunluk = uzunluk;
+                k.parca = new byte[toplam][];
+                kareler.put(kareId, k);
             }
-            if (i >= dizi.length) return;
-            dizi[i] = parca;
-            int sayi = kareSayaci.getOrDefault(kareId, 0) + 1;
-            kareSayaci.put(kareId, sayi);
-            if (sayi < toplam) return;
-            kareler.remove(kareId);
-            kareSayaci.remove(kareId);
+            if (k.toplam != toplam || k.uzunluk != uzunluk) return;
+            if (k.parca[i] != null) return; // yinelenen parça: sayaç şişmesin
+            k.parca[i] = parca;
+            int eksik = -1;
+            int eksikSayi = 0;
+            for (int j = 0; j < toplam - 1; j++) {
+                if (k.parca[j] == null) {
+                    eksik = j;
+                    eksikSayi++;
+                    if (eksikSayi > 1) break;
+                }
+            }
+            boolean tamam = eksikSayi == 0;
+            if (!tamam && eksikSayi == 1 && k.parca[toplam - 1] != null) {
+                // XOR eşlikten tek eksik parçayı geri kazan
+                byte[] eslik = k.parca[toplam - 1];
+                byte[] geri = new byte[PARCA];
+                for (int j = 0; j < toplam - 1; j++) {
+                    if (j == eksik) continue;
+                    byte[] q = k.parca[j];
+                    if (q == null) return;
+                    for (int x = 0; x < q.length; x++) geri[x] ^= q[x];
+                }
+                for (int x = 0; x < eslik.length; x++) geri[x] ^= eslik[x];
+                k.parca[eksik] = geri;
+                tamam = true;
+            }
+            if (tamam) {
+                tam = new byte[uzunluk];
+                int o = 0;
+                for (int j = 0; j < toplam - 1; j++) {
+                    byte[] q = k.parca[j];
+                    if (q == null) {
+                        tam = null;
+                        break;
+                    }
+                    int n = Math.min(q.length, uzunluk - o);
+                    if (n > 0) System.arraycopy(q, 0, tam, o, n);
+                    o += n;
+                }
+                if (tam != null) kareler.remove(kareId);
+            }
         }
-        int uzunluk = 0;
-        for (byte[] q : dizi) {
-            if (q == null) return;
-            uzunluk += q.length;
-        }
-        byte[] tam = new byte[uzunluk];
-        int o = 0;
-        for (byte[] q : dizi) {
-            System.arraycopy(q, 0, tam, o, q.length);
-            o += q.length;
-        }
-        try {
-            dinleyici.kare(tam);
-        } catch (Exception ignored) {
+        if (tam != null) {
+            try {
+                dinleyici.kare(tam);
+            } catch (Exception ignored) {
+            }
         }
     }
 }

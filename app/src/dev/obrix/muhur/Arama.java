@@ -14,6 +14,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Uçtan uca şifreli sesli / görüntülü arama.
@@ -54,6 +58,36 @@ public final class Arama {
     private Thread gonderParcasi;
     private AudioRecord kayit;
     private AudioTrack calma;
+
+    // Gelen JPEG kareleri alım iş parçacığında çözülmesin: tek "en son kare" işçisi.
+    private final ExecutorService kareHavuzu = Executors.newSingleThreadExecutor();
+    private final AtomicReference<byte[]> bekleyenKare = new AtomicReference<>();
+    private final AtomicBoolean kareCalisiyor = new AtomicBoolean(false);
+    private final Runnable kareCevirici = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                while (true) {
+                    byte[] j = bekleyenKare.getAndSet(null);
+                    if (j == null) {
+                        kareCalisiyor.set(false);
+                        if (bekleyenKare.get() != null && kareCalisiyor.compareAndSet(false, true)) continue;
+                        return;
+                    }
+                    Bitmap bmp = BitmapFactory.decodeByteArray(j, 0, j.length);
+                    if (bmp != null) {
+                        if (!video) {
+                            video = true;
+                            olay(durum, "Karşı taraf video gönderiyor");
+                        }
+                        Goruntu.kare(bmp);
+                    }
+                }
+            } catch (Throwable t) {
+                kareCalisiyor.set(false);
+            }
+        }
+    };
 
     private Arama(Context c, Cekirdek cek) {
         this.ctx = c;
@@ -277,6 +311,7 @@ public final class Arama {
         kameraAcik = acik;
         if (acik) kameraBasla();
         else Kamera.durdur();
+        Goruntu.kendiGoster(acik && video && "bagli".equals(durum));
         if (cek.ag != null && esUid != null && cagriId != null) {
             cek.ag.gonder(esUid, Json.nesne("t", "kamera", "id", cagriId, "on", acik));
         }
@@ -310,14 +345,9 @@ public final class Arama {
 
         @Override
         public void kare(byte[] jpeg) {
-            Bitmap bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-            if (bmp != null) {
-                if (!video) {
-                    video = true;
-                    olay(durum, "Karşı taraf video gönderiyor");
-                }
-                Goruntu.kare(bmp);
-            }
+            // Çözme işi alım döngüsünü bloklamasın; ara kareler düşsün, son kare işlensin.
+            bekleyenKare.set(jpeg);
+            if (kareCalisiyor.compareAndSet(false, true)) kareHavuzu.execute(kareCevirici);
         }
 
         @Override
@@ -374,6 +404,11 @@ public final class Arama {
         gonderParcasi = new Thread(this::sesGonderDongusu, "arama-ses");
         gonderParcasi.setDaemon(true);
         gonderParcasi.start();
+        if (video) {
+            // Görüntülü arama bağlandı: büyük ekran (karşı taraf) + küçük pencere (biz)
+            Goruntu.ac();
+            Goruntu.kendiGoster(kameraAcik);
+        }
         if (video && kameraAcik) kameraBasla();
     }
 
@@ -382,17 +417,26 @@ public final class Arama {
         Kamera.basla(ctx, jpeg -> {
             Medya m = medya;
             if (m != null && calisiyor) m.gonderKare(jpeg);
+            // Kendi kameramızı küçük pencerede göster (gönderilen karenin aynısı)
+            Bitmap kb = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+            if (kb != null) Goruntu.kendiKare(kb);
         });
-        // Kamera açılamadıysa kullanıcı sessizce "görüntü yok" görmesin: nedeni yaz.
+        // Kamera açılamadıysa ya da önizleme hiç kare üretmiyorsa kullanıcı sessizce
+        // "görüntü yok" görmesin: nedeni yaz.
         new Thread(() -> {
             try {
                 Thread.sleep(1800);
             } catch (InterruptedException e) {
                 return;
             }
-            if ("bagli".equals(durum) && video && kameraAcik && !Kamera.acik()) {
+            if (!"bagli".equals(durum) || !video || !kameraAcik) return;
+            if (!Kamera.acik()) {
                 String h = Kamera.sonHata();
                 olay(durum, h == null || h.isEmpty() ? "Kamera açılamadı" : h);
+            } else if (Kamera.kareSayisi() == 0) {
+                String h = Kamera.sonHata();
+                olay(durum, "Kamera açık ama görüntü üretemiyor"
+                        + (h == null || h.isEmpty() ? " (önizleme başlamadı)" : " · " + h));
             }
         }, "arama-kamera-den").start();
     }
@@ -453,6 +497,7 @@ public final class Arama {
         }
         kayit = null;
         calma = null;
+        bekleyenKare.set(null);
         Kamera.durdur();
         Goruntu.kapat();
         if (medya != null) {

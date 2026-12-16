@@ -27,9 +27,9 @@ public final class Kamera {
         void kare(byte[] jpeg);
     }
 
-    private static final long ARALIK_MS = 130;   // ~7 fps
-    private static final int JPEG_KALITE = 45;
-    private static final int HEDEF_GENISLIK = 640;
+    private static final long ARALIK_MS = 200;   // 5 fps (paket yığılmasını önler)
+    private static final int JPEG_KALITE = 40;
+    private static final int HEDEF_GENISLIK = 480;
 
     private static Camera kamera;
     private static SurfaceTexture yuzey;
@@ -38,6 +38,8 @@ public final class Kamera {
     private static volatile KareDinleyici dinleyici;
     private static volatile String sonHata = "";
     private static volatile boolean acik;
+    private static volatile boolean onKamera;
+    private static volatile long kareSayisi;
     private static long sonGonderim;
     private static int genislik = 640;
     private static int yukseklik = 480;
@@ -55,10 +57,21 @@ public final class Kamera {
         return acik;
     }
 
+    /** Ön kamera mı (yerel önizleme aynalanır). */
+    public static boolean onMu() {
+        return onKamera;
+    }
+
+    /** Şimdiye kadar önizleme geri çağrısı geldi mi (tanı için). */
+    public static long kareSayisi() {
+        return kareSayisi;
+    }
+
     public static synchronized void basla(Context ctx, KareDinleyici d) {
         if (acik || ip != null) return;
         dinleyici = d;
         sonHata = "";
+        kareSayisi = 0;
         ip = new HandlerThread("muhur-kamera");
         ip.start();
         isleyici = new Handler(ip.getLooper());
@@ -111,6 +124,7 @@ public final class Kamera {
             kamera.setPreviewCallbackWithBuffer(new Camera.PreviewCallback() {
                 @Override
                 public void onPreviewFrame(byte[] veri, Camera kam) {
+                    kareSayisi++;
                     try {
                         kareIsle(veri, w, h);
                     } catch (Throwable ignored) {
@@ -126,6 +140,7 @@ public final class Kamera {
                 kamera.setPreviewCallback(new Camera.PreviewCallback() {
                     @Override
                     public void onPreviewFrame(byte[] veri, Camera kam) {
+                        kareSayisi++;
                         try {
                             kareIsle(veri, w, h);
                         } catch (Throwable ignored) {
@@ -144,6 +159,37 @@ public final class Kamera {
         } catch (Throwable e) {
             sonHata = "Önizleme başlatılamadı: " + e.getMessage();
             kapat();
+            return;
+        }
+        // Bazı cihazlarda tamponlu geri çağrı hiç gelmez: 1,5 s içinde kare gelmezse
+        // tamponsuz kiple yeniden dene.
+        final Handler gec = isleyici;
+        if (gec != null) {
+            gec.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!acik || kareSayisi > 0) return;
+                    try {
+                        Camera k = kamera;
+                        if (k == null) return;
+                        k.stopPreview();
+                        k.setPreviewCallbackWithBuffer(null);
+                        k.setPreviewCallback(new Camera.PreviewCallback() {
+                            @Override
+                            public void onPreviewFrame(byte[] veri, Camera kam) {
+                                kareSayisi++;
+                                try {
+                                    kareIsle(veri, genislik, yukseklik);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        });
+                        k.startPreview();
+                    } catch (Throwable e) {
+                        sonHata = "Önizleme yeniden başlatılamadı: " + e.getMessage();
+                    }
+                }
+            }, 1500);
         }
     }
 
@@ -256,6 +302,7 @@ public final class Kamera {
         }
         if (sec < 0) sec = 0;
         Camera.getCameraInfo(sec, bilgi);
+        onKamera = bilgi.facing == Camera.CameraInfo.CAMERA_FACING_FRONT;
         yon = ((bilgi.orientation % 360) + 360) % 360;
         return Camera.open(sec);
     }

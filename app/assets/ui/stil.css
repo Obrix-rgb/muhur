@@ -454,3 +454,17 @@ main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .arama-katman.giden #btn-sessiz,
 .arama-katman.giden #btn-hoparlor,
 .arama-katman.giden #btn-kamera { display: none; }
+
+/* ---------- görüntülü arama: arka planda yerel video katmanı (WebView'ın altında) ----------
+   JS, arama bağlanınca <html>'e .video-arama sınıfını ekler. Sayfa zemini saydam olur;
+   alttaki yerel katmanda karşı taraf tam ekran, kendi kameramız sağ üstte küçük penceredir. */
+html.video-arama, html.video-arama body, html.video-arama #kok { background: transparent !important; }
+html.video-arama .ekran { display: none; }
+html.video-arama .arama-katman {
+  background: linear-gradient(to top, rgba(0, 0, 0, .82) 0%, rgba(0, 0, 0, .38) 24%, rgba(0, 0, 0, 0) 52%);
+  align-items: flex-end; padding-bottom: 30px;
+}
+html.video-arama .arama-avatar { display: none; }
+html.video-arama .arama-ad { font-size: 17px; text-shadow: 0 1px 6px rgba(0, 0, 0, .8); }
+html.video-arama .arama-durum, html.video-arama .arama-not { text-shadow: 0 1px 4px rgba(0, 0, 0, .9); }
+html.video-arama .arama-dugmeler { margin-top: 22px; }

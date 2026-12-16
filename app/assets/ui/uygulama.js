@@ -1724,12 +1724,16 @@
       kat.classList.add('gizli');
       kat.classList.remove('gelen');
       kat.classList.remove('giden');
+      document.documentElement.classList.remove('video-arama');
       if (a && a.durum === 'bitti' && a.mesaj) toast(a.mesaj);
       return;
     }
     kat.classList.remove('gizli');
     kat.classList.toggle('gelen', a.durum === 'gelen');
     kat.classList.toggle('giden', a.durum === 'giden');
+    // Görüntülü arama bağlandı: HTML zemini saydam olur, alttaki yerel video katmanı görünür
+    // (uzak taraf büyük ekran, kendi kameramız sağ üstte küçük pencere).
+    document.documentElement.classList.toggle('video-arama', a.durum === 'bagli' && !!a.video);
     var ad = a.nick || a.uid || '';
     $('#arama-avatar').textContent = bas(ad);
     $('#arama-avatar').style.background = renk(a.uid || ad);
