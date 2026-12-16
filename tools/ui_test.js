@@ -154,6 +154,7 @@ const sandbox = {
   parseInt,
   parseFloat,
   isNaN,
+  atob: (s) => Buffer.from(String(s), 'base64').toString('binary'),
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
@@ -190,6 +191,8 @@ const SUNUCU = {
       { uid: 'ZZZZZ-YYYYY', nick: 'gölge', ben: true, cevrimici: true, durum: 'sen' }
     ]
   }),
+  grupDavetKodu: () => ({ ok: true, kod: 'MHRG1KODU', ad: 'Kale', uye: 2 }),
+  grubaKatil: () => ({ ok: true, mesaj: 'Kale grubuna katıldın', id: 'g_9' }),
 };
 function saglam() { return { ok: true, oto: false }; }
 const cagrilanlar = [];
@@ -296,6 +299,14 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   await bekle(30);
   ok(document.documentElement.classList.contains('video-arama') === false,
     'arama bitince video-arama sınıfı kaldırıldı');
+
+  // ---- grup davet QR'ı: okutunca doğrudan katıl ----
+  const grupKodu = Buffer.from('MHRG1|{"g":"g_9","a":"Test"}', 'utf8').toString('base64');
+  const onceG = cagrilanlar.length;
+  sandbox.__olay({ olay: 'qr', veri: grupKodu });
+  await bekle(60);
+  ok(cagrilanlar.slice(onceG).indexOf('grubaKatil') >= 0, 'grup QR okutulunca grubaKatil çağrıldı');
+  ok(getir('#toast').textContent.indexOf('katıldın') >= 0, 'grup katılım bildirimi gösterildi');
 
   // ---- güncelleme ekranı (GitHub Releases) ----
   sandbox.__olay({ olay: 'guncelleme', veri: { ok: true, guncel: false, surum: '1.3.1', mevcut: '1.3.0',

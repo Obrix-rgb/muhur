@@ -422,21 +422,28 @@ public final class Arama {
             if (kb != null) Goruntu.kendiKare(kb);
         });
         // Kamera açılamadıysa ya da önizleme hiç kare üretmiyorsa kullanıcı sessizce
-        // "görüntü yok" görmesin: nedeni yaz.
+        // "görüntü yok" görmesin: nedeni yaz. (Camera2 oturumu birkaç saniye sürebilir,
+        // bu yüzden 4 kez denenir.)
         new Thread(() -> {
-            try {
-                Thread.sleep(1800);
-            } catch (InterruptedException e) {
-                return;
-            }
-            if (!"bagli".equals(durum) || !video || !kameraAcik) return;
-            if (!Kamera.acik()) {
+            for (int i = 0; i < 4; i++) {
+                try {
+                    Thread.sleep(1500);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (!"bagli".equals(durum) || !video || !kameraAcik) return;
+                if (Kamera.kareSayisi() > 0) return; // kareler geliyor
                 String h = Kamera.sonHata();
-                olay(durum, h == null || h.isEmpty() ? "Kamera açılamadı" : h);
-            } else if (Kamera.kareSayisi() == 0) {
-                String h = Kamera.sonHata();
-                olay(durum, "Kamera açık ama görüntü üretemiyor"
-                        + (h == null || h.isEmpty() ? " (önizleme başlamadı)" : " · " + h));
+                boolean bitti = h != null && !h.isEmpty();
+                if (bitti) {
+                    olay(durum, h);
+                    return;
+                }
+                if (i == 3) {
+                    olay(durum, Kamera.acik()
+                            ? "Kamera açık ama görüntü üretemiyor"
+                            : "Kamera açılamadı (yanıt yok)");
+                }
             }
         }, "arama-kamera-den").start();
     }

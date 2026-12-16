@@ -444,6 +444,14 @@ public final class Cekirdek implements Ag.Dinleyici {
 
     /** Davet kodundan kişiyi ekler ve ona MESAJ İSTEĞİ gönderir (kabul edilince yazışılır). */
     public Map<String, Object> davetCoz(String kod) {
+        // Grup kodu (MHRG1|…) ise doğrudan gruba katıl.
+        if (kod != null) {
+            try {
+                String on = new String(Kripto.b64c(kod.trim()), java.nio.charset.StandardCharsets.UTF_8);
+                if (on.startsWith("MHRG1|")) return grubaKatil(kod);
+            } catch (Exception ignored) {
+            }
+        }
         try {
             String s = new String(Kripto.b64c(kod.trim()), java.nio.charset.StandardCharsets.UTF_8);
             String[] p = s.split("\\|", -1);
@@ -637,8 +645,140 @@ public final class Cekirdek implements Ag.Dinleyici {
         }
     }
 
-    public Map<String, Object> grupUyeler(String sohbet) {
+    /** Grubun davet kodu: QR ya da metin olarak paylaşılır; okutan kişi doğrudan gruba katılır. */
+    public Map<String, Object> grupDavetKodu(String sohbet) {
         Map<String, Object> s = sohbetOku(sohbet);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        try {
+            Map<String, Object> veri = new LinkedHashMap<>();
+            veri.put("g", sohbet);
+            veri.put("a", String.valueOf(s.get("ad")));
+            List<Object> ks = new ArrayList<>();
+            for (Map<String, Object> k : depo.kanallar(sohbet)) {
+                ks.add(Json.nesne("i", k.get("id"), "a", k.get("ad")));
+            }
+            if (ks.isEmpty()) ks.add(Json.nesne("i", sohbet + "_genel", "a", "genel"));
+            veri.put("k", ks);
+            List<Object> us = new ArrayList<>();
+            Map<String, Object> ben = new LinkedHashMap<>();
+            ben.put("u", kimlik.uid);
+            ben.put("n", kimlik.nick);
+            ben.put("p", kimlik.pubB64());
+            Tor tor = Tor.al(ctx);
+            if (tor.hazir() && !tor.onion().isEmpty() && ag != null) {
+                ben.put("o", tor.onion());
+                ben.put("r", ag.port());
+            }
+            us.add(ben);
+            for (String uid : uyeListesi(String.valueOf(s.get("uyeler")))) {
+                if (uid.equals(kimlik.uid)) continue;
+                Map<String, Object> k = depo.kisiOku(uid);
+                if (k == null) continue;
+                Map<String, Object> x = new LinkedHashMap<>();
+                x.put("u", uid);
+                x.put("n", String.valueOf(k.get("nick")));
+                x.put("p", String.valueOf(k.get("pub")));
+                String adres = String.valueOf(k.get("adres"));
+                if (adres != null && !adres.isEmpty() && !"null".equals(adres)) {
+                    x.put("o", adres);
+                    x.put("r", (int) Json.alSayi(k, "port", 0));
+                }
+                us.add(x);
+            }
+            veri.put("u", us);
+            String kod = Kripto.b64(("MHRG1|" + Json.yaz(veri))
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            Map<String, Object> m = basarili("");
+            m.put("kod", kod);
+            m.put("ad", String.valueOf(s.get("ad")));
+            m.put("uye", us.size());
+            return m;
+        } catch (Exception e) {
+            return hata("Grup kodu üretilemedi");
+        }
+    }
+
+    /**
+     * Grup davet kodunu okur ve DOĞRUDAN gruba katılır (QR ya da yapıştırılan kod).
+     * Gruptaki her üyeye bağlanmayı dener ve "grup_katil" bildirimi gönderir.
+     */
+    public Map<String, Object> grubaKatil(String kod) {
+        try {
+            if (kod == null || kod.trim().isEmpty()) return hata("Kod boş");
+            String t = new String(Kripto.b64c(kod.trim()), java.nio.charset.StandardCharsets.UTF_8);
+            if (!t.startsWith("MHRG1|")) return hata("Grup kodu tanınmadı");
+            Map<String, Object> veri = Json.nesneOku(t.substring(6));
+            String gid = Json.al(veri, "g", "");
+            String ad = Json.al(veri, "a", "Grup");
+            if (gid.isEmpty()) return hata("Grup kodu bozuk");
+            boolean vardi = sohbetOku(gid) != null;
+            if (vardi) return hataSm("Zaten üyesin: " + ad, gid);
+            Tor tor = Tor.al(ctx);
+            boolean onionVar = tor.hazir() && !tor.onion().isEmpty() && ag != null;
+            String benimOnion = onionVar ? tor.onion() : "";
+            int benimPort = onionVar ? ag.port() : 0;
+            List<String> uyeler = new ArrayList<>();
+            for (Object o : Json.alDizi(veri, "u")) {
+                if (!(o instanceof Map)) continue;
+                Map<String, Object> u = castMap(o);
+                String uid = Json.al(u, "u", "");
+                String nick = Json.al(u, "n", uid);
+                String pubB = Json.al(u, "p", "");
+                if (uid.isEmpty() || pubB.isEmpty() || uid.equals(kimlik.uid)) continue;
+                if (uyeler.contains(uid)) continue;
+                byte[] pubB2 = Kripto.b64c(pubB);
+                if (pubB2 == null) continue;
+                if (!Kripto.uid(pubB2).equals(uid)) continue; // kimlik uyuşmuyor: atla
+                uyeler.add(uid);
+                String onion = Json.al(u, "o", "");
+                int port = (int) Json.alSayi(u, "r", 0);
+                String kul = Hesap.hesapNo(pubB2);
+                depo.kisiKaydet(uid, kul, nick, pubB, onion, port, 1, "grup");
+                if (ag != null && !onion.isEmpty()) ag.kayitliEs(uid, nick, kul, pubB2, onion, port);
+            }
+            depo.sohbetGaranti(gid, "grup", ad, birlestir(uyeler));
+            boolean kanalVar = false;
+            for (Object o : Json.alDizi(veri, "k")) {
+                if (!(o instanceof Map)) continue;
+                Map<String, Object> k = castMap(o);
+                String kid = Json.al(k, "i", "");
+                String kad = Json.al(k, "a", "genel");
+                if (!kid.isEmpty()) {
+                    depo.kanalEkle(kid, gid, kad);
+                    kanalVar = true;
+                }
+            }
+            if (!kanalVar) depo.kanalEkle(gid + "_genel", gid, "genel");
+            List<Object> tum = new ArrayList<>();
+            tum.add(kimlik.uid);
+            tum.addAll(uyeler);
+            List<Object> kanallar = new ArrayList<>();
+            for (Map<String, Object> k : depo.kanallar(gid)) {
+                kanallar.add(Json.nesne("id", k.get("id"), "ad", k.get("ad")));
+            }
+            for (String uid : uyeler) {
+                if (ag == null) break;
+                ag.gonder(uid, Json.nesne("t", "grup_katil", "gid", gid, "ad", ad,
+                        "uid", kimlik.uid, "nick", kimlik.nick, "kullanici", kimlik.kullanici,
+                        "pub", kimlik.pubB64(), "onion", benimOnion, "port", benimPort,
+                        "uyeler", tum, "kanallar", kanallar));
+            }
+            yenile();
+            Map<String, Object> m = basarili(ad + " grubuna katıldın");
+            m.put("id", gid);
+            return m;
+        } catch (Exception e) {
+            return hata("Grup kodu okunamadı");
+        }
+    }
+
+    private static Map<String, Object> hataSm(String s, String id) {
+        Map<String, Object> m = hata(s);
+        m.put("id", id);
+        return m;
+    }
+
+    public Map<String, Object> grupUyeler(String sohbet) {        Map<String, Object> s = sohbetOku(sohbet);
         if (s == null) return hata("Sohbet yok");
         List<String> u = uyeListesi(String.valueOf(s.get("uyeler")));
         List<String> davetli = depo.grupDavetliler(sohbet);
@@ -773,6 +913,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             case "grup_davet":
             case "grup_davet_kabul":
             case "grup_davet_red":
+            case "grup_katil":
             case "grup_uyeler":
             case "grup_kanal":
                 isler.execute(() -> gelenYonetim(uid, nick, pub, m));
@@ -861,6 +1002,41 @@ public final class Cekirdek implements Ag.Dinleyici {
                 String gid = Json.al(m, "gid", "");
                 depo.grupDavetSil(gid, uid);
                 olay("toast", (nick == null ? "Kişi" : nick) + " grup davetini reddetti");
+                yenile();
+                break;
+            }
+            case "grup_katil": {
+                // QR/kodla gruba katılan yeni üye: üye listesine ekle, herkese yayınla.
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty()) return;
+                Map<String, Object> s = sohbetOku(gid);
+                if (s == null) return; // bu grubun üyesi değiliz
+                String pubB64 = Json.al(m, "pub", "");
+                if (pubB64.isEmpty() && pub != null) pubB64 = Kripto.b64(pub);
+                String onion = Json.al(m, "onion", "");
+                int port = (int) Json.alSayi(m, "port", 0);
+                String adm = nick == null || nick.isEmpty() ? uid : nick;
+                String kul = Json.al(m, "kullanici", "");
+                if (!pubB64.isEmpty()) {
+                    byte[] pubB2 = Kripto.b64c(pubB64);
+                    if (pubB2 != null && Kripto.uid(pubB2).equals(uid)) {
+                        depo.kisiKaydet(uid, kul, adm, pubB64, onion, port, 1, "grup");
+                        if (ag != null && !onion.isEmpty()) ag.kayitliEs(uid, adm, kul, pubB2, onion, port);
+                    }
+                }
+                List<String> u = uyeListesi(String.valueOf(s.get("uyeler")));
+                boolean yeni = !u.contains(uid) && !uid.equals(kimlik.uid);
+                if (yeni) u.add(uid);
+                depo.sohbetUyeler(gid, birlestir(u));
+                for (Object o : Json.alDizi(m, "kanallar")) {
+                    if (!(o instanceof Map)) continue;
+                    Map<String, Object> k = castMap(o);
+                    String kid = Json.al(k, "id", "");
+                    String kad = Json.al(k, "ad", "");
+                    if (!kid.isEmpty()) depo.kanalEkle(kid, gid, kad.isEmpty() ? kid : kad);
+                }
+                grupUyeleriYayinla(gid);
+                if (yeni) olay("toast", adm + " gruba katıldı");
                 yenile();
                 break;
             }

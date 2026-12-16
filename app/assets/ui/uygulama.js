@@ -242,6 +242,21 @@
   }
 
   // --- QR okuma (kamera) ---
+  /** Kod grup daveti mi? (MHRG1|…) */
+  function grupKoduMu(kod) {
+    try {
+      var s = String(kod).trim().replace(/-/g, '+').replace(/_/g, '/');
+      while (s.length % 4) s += '=';
+      return atob(s).indexOf('MHRG1|') === 0;
+    } catch (e) { return false; }
+  }
+  function grubaKatilVeAc(kod) {
+    cagir('grubaKatil', { a: kod }).then(function (r) {
+      if (!r.ok) return toast(r.hata || 'Gruba katılınamadı');
+      toast(r.mesaj || 'Gruba katıldın');
+      yukleAna().then(function () { if (r.id) sohbetAc(r.id, ''); });
+    });
+  }
   var qrBekliyor = false;
   function qrSeritKapat() {
     var s = document.getElementById('qr-serit');
@@ -670,9 +685,27 @@
     var ue = document.getElementById('yan-uye-ekle');
     if (ue) ue.addEventListener('click', function () { uyePaneli(id); });
     var sd = document.getElementById('yan-sunucu-davet');
-    if (sd) sd.addEventListener('click', qrPaneli);
+    if (sd) sd.addEventListener('click', function () { grupDavetPaneli(id); });
     var sq = document.getElementById('yan-sunucu-qr');
-    if (sq) sq.addEventListener('click', qrPaneli);
+    if (sq) sq.addEventListener('click', function () { grupDavetPaneli(id); });
+  }
+
+  /** Grup davet QR'ı / kodu: okutan kişi DOĞRUDAN gruba katılır. */
+  function grupDavetPaneli(gid) {
+    cagir('grupDavetKodu', { a: gid }).then(function (r) {
+      if (!r.ok || !r.kod) return toast((r && r.hata) || 'Grup kodu alınamadı');
+      panel('<h3>Grup davet QR\'ı</h3>' +
+        '<div class="dikey-satir"><span>Grup</span><span class="deger">' + kacis(r.ad || '') + '</span></div>' +
+        '<div class="qr-kutu buyuk"><canvas id="qr-grup"></canvas></div>' +
+        '<div class="ipucu">Karşı taraf <b>Kişi ekle → QR okut</b> ile bu kodu tarar ya da kodu yapıştırır; ' +
+        '<b>doğrudan gruba katılır</b>. Kodu yalnız güvendiğin kişilerle paylaş.</div>' +
+        '<div class="kod" id="grup-kod-metin">' + kacis(r.kod) + '</div>' +
+        '<div class="dugme-satir"><button id="p-iptal">Kapat</button>' +
+        '<button class="birincil" id="p-grup-kod-kopyala">Kodu kopyala</button></div>');
+      try { qrCanvasCiz('qr-grup', r.kod, 900); } catch (e) { toast('QR çizilemedi'); }
+      $('#p-iptal').addEventListener('click', panelKapat);
+      $('#p-grup-kod-kopyala').addEventListener('click', function () { kopyala(r.kod); });
+    });
   }
 
   function kanallariYukle(gid, cb) {
@@ -1232,11 +1265,12 @@
     function gonder() {
       var kod = ($('#p-kod').value || '').trim();
       if (!kod) return toast('Kod boş');
+      if (grupKoduMu(kod)) { panelKapat(); return grubaKatilVeAc(kod); }
       cagir('davetCoz', { a: kod }).then(function (r) {
         if (!r.ok) return toast(r.hata || 'Eklenemedi');
         panelKapat();
         toast(r.mesaj || 'Mesaj isteği gönderildi');
-        yukleAna();
+        yukleAna().then(function () { if (r.id) sohbetAc(r.id, ''); });
       });
     }
     $('#p-qr-okut').addEventListener('click', qrOkut);
@@ -1913,8 +1947,14 @@
     } else if (o === 'qr') {
       qrSeritKapat();
       cagir('qrDurdur');
-      davetEklePaneli(String(v || ''));
-      toast('QR okundu — isteği onayla');
+      var qrMetin = String(v || '');
+      if (grupKoduMu(qrMetin)) {
+        // Grup QR'ı: onay beklemeden doğrudan katıl
+        grubaKatilVeAc(qrMetin);
+      } else {
+        davetEklePaneli(qrMetin);
+        toast('QR okundu — isteği onayla');
+      }
     } else if (o === 'qrHata') {
       qrSeritKapat();
       toast(String(v || 'QR okunamadı'));
@@ -2016,6 +2056,7 @@
         S.arama.sure = (S.arama.sure || 0) + 1;
         var d = ('0' + Math.floor(S.arama.sure / 60)).slice(-2) + ':' +
           ('0' + (S.arama.sure % 60)).slice(-2);
+        if (S.arama.mesaj) d += ' · ' + S.arama.mesaj;
         $('#arama-durum').textContent = d;
       }
     }, 4000);
