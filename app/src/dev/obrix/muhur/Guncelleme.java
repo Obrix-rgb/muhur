@@ -140,6 +140,17 @@ public final class Guncelleme {
             h.setReadTimeout(30000);
             h.setRequestProperty("User-Agent", "Muhur-" + mevcutAd(c));
             int kod = h.getResponseCode();
+            // GitHub asset'i başka bir alan adına yönlendirebilir: Location'ı elle izle
+            for (int atlama = 0; atlama < 3 && kod >= 300 && kod < 400; atlama++) {
+                String yeni = h.getHeaderField("Location");
+                if (yeni == null || yeni.isEmpty()) break;
+                HttpURLConnection h2 = (HttpURLConnection) new URL(yeni).openConnection();
+                h2.setConnectTimeout(15000);
+                h2.setReadTimeout(30000);
+                h2.setRequestProperty("User-Agent", "Muhur-" + mevcutAd(c));
+                h = h2;
+                kod = h.getResponseCode();
+            }
             if (kod != 200) {
                 Map<String, Object> m = Cekirdek.hata("İndirme başarısız: HTTP " + kod);
                 if (cek != null) cek.olay("guncelleme", m);
