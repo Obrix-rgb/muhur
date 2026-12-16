@@ -30,7 +30,7 @@ public final class Medya {
 
         void ses(byte[] pcm16);
 
-        void kare(byte[] jpeg);
+        void kare(byte[] jpeg, int yon);
 
         void kapandi();
     }
@@ -238,14 +238,18 @@ public final class Medya {
     /**
      * Kareyi parçalara böler ve gönderir. Son parça XOR eşliktir: tek bir parça
      * kaybolursa alıcı kareyi yine de kurabilir (UDP'de geri gönderim yok).
+     *
+     * Başlık (27 bayt): [0] tip, [1..4] kareId, [5..6] i, [7..8] toplam, [9..12] uzunluk,
+     * [13] yön/90, [14..25] nonce, [26..] şifreli parça.
      */
-    public void gonderKare(byte[] jpeg) {
+    public void gonderKare(byte[] jpeg, int yon) {
         if (!calisiyor || jpeg == null || jpeg.length == 0) return;
         int uzunluk = jpeg.length;
         int veriParca = (uzunluk + PARCA - 1) / PARCA;
         int toplam = veriParca + 1; // son parça eşlik
         if (toplam > 600) return;
         int kareId = (int) (System.nanoTime() & 0x7FFFFFFF);
+        int ykB = (Math.max(0, yon) / 90) & 3;
         byte[] eslik = new byte[PARCA];
         for (int i = 0; i < toplam; i++) {
             byte[] parca;
@@ -260,7 +264,7 @@ public final class Medya {
             try {
                 byte[] n = Kripto.rastgele(12);
                 byte[] ct = Kripto.sifrele(anahtar, n, parca);
-                byte[] p = new byte[1 + 4 + 2 + 2 + 4 + 12 + ct.length];
+                byte[] p = new byte[1 + 4 + 2 + 2 + 4 + 1 + 12 + ct.length];
                 p[0] = TIP_KARE;
                 p[1] = (byte) (kareId >>> 24);
                 p[2] = (byte) (kareId >>> 16);
@@ -274,10 +278,10 @@ public final class Medya {
                 p[10] = (byte) (uzunluk >>> 16);
                 p[11] = (byte) (uzunluk >>> 8);
                 p[12] = (byte) uzunluk;
-                System.arraycopy(n, 0, p, 13, 12);
-                System.arraycopy(ct, 0, p, 25, ct.length);
+                p[13] = (byte) ykB;
+                System.arraycopy(n, 0, p, 14, 12);
+                System.arraycopy(ct, 0, p, 26, ct.length);
                 yolla(p);
-                if ((i & 7) == 0) Thread.sleep(1); // ağ tamponu boğulmasın
             } catch (Exception ignored) {
             }
         }
@@ -333,9 +337,9 @@ public final class Medya {
             nonce = Arrays.copyOfRange(d, 1, 13);
             ct = Arrays.copyOfRange(d, 13, n);
         } else if (tur == TIP_KARE) {
-            if (n < 26) return;
-            nonce = Arrays.copyOfRange(d, 13, 25);
-            ct = Arrays.copyOfRange(d, 25, n);
+            if (n < 27) return;
+            nonce = Arrays.copyOfRange(d, 14, 26);
+            ct = Arrays.copyOfRange(d, 26, n);
         } else {
             return;
         }
@@ -371,8 +375,9 @@ public final class Medya {
             int i = ((d[5] & 0xFF) << 8) | (d[6] & 0xFF);
             int toplam = ((d[7] & 0xFF) << 8) | (d[8] & 0xFF);
             int uzunluk = ((d[9] & 0xFF) << 24) | ((d[10] & 0xFF) << 16) | ((d[11] & 0xFF) << 8) | (d[12] & 0xFF);
+            int yon = ((d[13] & 0xFF) & 3) * 90;
             if (toplam <= 1 || toplam > 600 || i >= toplam) return;
-            kareParcasi(kareId, i, toplam, uzunluk, acik);
+            kareParcasi(kareId, i, toplam, uzunluk, yon, acik);
         }
     }
 
@@ -381,10 +386,12 @@ public final class Medya {
         byte[][] parca;
         int toplam;
         int uzunluk;
+        int yon;
     }
 
-    private void kareParcasi(int kareId, int i, int toplam, int uzunluk, byte[] parca) {
+    private void kareParcasi(int kareId, int i, int toplam, int uzunluk, int yon, byte[] parca) {
         byte[] tam = null;
+        int tamYon = 0;
         synchronized (kareler) {
             if (uzunluk <= 0 || uzunluk > (toplam - 1) * PARCA) return;
             if (uzunluk <= (toplam - 2) * PARCA) return; // son veri parçası boş kalır
@@ -400,6 +407,7 @@ public final class Medya {
                 k = new Kare();
                 k.toplam = toplam;
                 k.uzunluk = uzunluk;
+                k.yon = yon;
                 k.parca = new byte[toplam][];
                 kareler.put(kareId, k);
             }
@@ -443,12 +451,15 @@ public final class Medya {
                     if (n > 0) System.arraycopy(q, 0, tam, o, n);
                     o += n;
                 }
-                if (tam != null) kareler.remove(kareId);
+                if (tam != null) {
+                    tamYon = k.yon;
+                    kareler.remove(kareId);
+                }
             }
         }
         if (tam != null) {
             try {
-                dinleyici.kare(tam);
+                dinleyici.kare(tam, tamYon);
             } catch (Exception ignored) {
             }
         }

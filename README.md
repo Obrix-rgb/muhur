@@ -31,6 +31,10 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **QR**: üretme (kendi ISO/IEC 18004 kodlayıcımız, `app/assets/ui/qr.js`) ve kamera ile okuma
   (ZXing core 3.5.3, Apache-2.0).
 - **Davet kartı**: QR'lı PNG kart; paylaş veya galeriye kaydet.
+- **Görüntülü arama**: 720p / 30 fps hedefi, JPEG kalitesi bant genişliğine göre kendiliğinden
+  ayarlanır (kare > 40 KB ise düşer, < 18 KB ise artar). Yön paket başlığında taşınır.
+- **Otomatik kapanma**: uygulamadan çıktıktan 15 dakika sonra kendini kapatır (arama biter,
+  Tor ve dinleme servisi durur, görev kaldırılır).
 - **Güncelleme**: GitHub Releases (`releases/latest`) denetlenir; yeni sürüm varsa uygulama
   güncellenmeden kullanılamaz (engelleyici ekran + "İndir ve kur").
 

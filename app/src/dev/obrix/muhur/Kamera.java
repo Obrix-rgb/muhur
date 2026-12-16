@@ -22,21 +22,26 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 
 /**
- * Kamera yakalama (Camera2 + ImageReader, başsız).
+ * Kamera yakalama (Camera2 + ImageReader, başsız) — 720p / 30 fps hedefi.
  *
- * - Önizleme yüzeyi GEREKMİZ: kareler ImageReader'ın yüzeyine düşer (bazı cihazlarda
- *   Camera1 + sahte SurfaceTexture hiç kare üretmediği için Camera2'ye geçildi).
- * - Kendi Looper'lı iş parçacığında çalışır (UI bloklanmaz).
- * - YUV_420_888 → NV21 → sensör yönüne göre döndürme → JPEG (~5 fps, 480p).
+ * - Önizleme yüzeyi GEREKMEZ: kareler ImageReader'ın yüzeyine düşer.
+ * - Sensör yönüne göre DÖNDÜRME BURADA YAPILMAZ: JPEG ham sensör yönünde gönderilir,
+ *   yön (0/90/180/270) paket başlığında taşınır ve karşı taraf çizerken uygular.
+ *   Böylece 720p'de kare başına piksel döngüsü harcanmaz.
+ * - Bant genişliği için JPEG kalitesi KENDİLİĞİNDEN ayarlanır: kare hedef boyutu
+ *   aşarsa kalite düşürülür, kare küçük kalırsa artırılır (~40 KB/kare × 30 fps ≈ 9,6 Mbit/s).
  */
 public final class Kamera {
     public interface KareDinleyici {
-        void kare(byte[] jpeg);
+        /** @param jpeg ham JPEG (sensör yönünde), @param yon sensör yönü (0/90/180/270) */
+        void kare(byte[] jpeg, int yon);
     }
 
-    private static final long ARALIK_MS = 200;   // 5 fps
-    private static final int JPEG_KALITE = 40;
-    private static final int HEDEF_GENISLIK = 480;
+    private static final long ARALIK_MS = 33;    // 30 fps
+    private static final int HEDEF_GENISLIK = 1280;
+    private static final int HEDEF_YUKSEKLIK = 720;
+    private static final int HEDEF_BOYUT = 40000;   // kare başına üst sınır (bayt)
+    private static final int KUCUK_BOYUT = 18000;   // altındaysa kalite artırılır
 
     private static HandlerThread ip;
     private static Handler isleyici;
@@ -50,8 +55,9 @@ public final class Kamera {
     private static volatile boolean onKamera;
     private static volatile long kareSayisi;
     private static long sonGonderim;
-    private static int genislik = 640;
-    private static int yukseklik = 480;
+    private static volatile int kalite = 45;
+    private static int genislik = 1280;
+    private static int yukseklik = 720;
     private static int yon;        // sensör yönü (0/90/180/270)
 
     private Kamera() {
@@ -76,12 +82,17 @@ public final class Kamera {
         return kareSayisi;
     }
 
+    public static int yonDerece() {
+        return yon;
+    }
+
     public static synchronized void basla(Context ctx, KareDinleyici d) {
         if (acik || ip != null || cihaz != null) return;
         dinleyici = d;
         sonHata = "";
         kareSayisi = 0;
         sonGonderim = 0;
+        kalite = 45;
         final Context app = ctx.getApplicationContext();
         ip = new HandlerThread("muhur-kamera");
         ip.start();
@@ -129,14 +140,6 @@ public final class Kamera {
             if (boyut != null) {
                 genislik = boyut.getWidth();
                 yukseklik = boyut.getHeight();
-            } else if (harita != null) {
-                for (Size s : harita.getOutputSizes(ImageFormat.JPEG)) {
-                    if (s.getWidth() <= HEDEF_GENISLIK) {
-                        genislik = s.getWidth();
-                        yukseklik = s.getHeight();
-                        break;
-                    }
-                }
             }
             final ImageReader r = ImageReader.newInstance(genislik, yukseklik,
                     ImageFormat.YUV_420_888, 2);
@@ -178,6 +181,12 @@ public final class Kamera {
                                             try {
                                                 b.set(CaptureRequest.CONTROL_MODE,
                                                         CaptureRequest.CONTROL_MODE_AUTO);
+                                            } catch (Throwable ignored) {
+                                            }
+                                            // 30 fps: sabit çerçeve süresi aralığı (desteklenirse)
+                                            try {
+                                                b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                                                        new android.util.Range<>(30, 30));
                                             } catch (Throwable ignored) {
                                             }
                                             s.setRepeatingRequest(b.build(), null, isleyici);
@@ -228,20 +237,17 @@ public final class Kamera {
             return;
         }
         kareSayisi++;
-        int nw = genislik;
-        int nh = yukseklik;
-        if (yon == 90 || yon == 180 || yon == 270) {
-            Dondurulmus r = dondur(nv, genislik, yukseklik, yon);
-            nv = r.veri;
-            nw = r.w;
-            nh = r.h;
-        }
         try {
-            YuvImage yuv = new YuvImage(nv, ImageFormat.NV21, nw, nh, null);
-            ByteArrayOutputStream bo = new ByteArrayOutputStream(32768);
-            yuv.compressToJpeg(new Rect(0, 0, nw, nh), JPEG_KALITE, bo);
+            int q = kalite;
+            YuvImage yuv = new YuvImage(nv, ImageFormat.NV21, genislik, yukseklik, null);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(65536);
+            yuv.compressToJpeg(new Rect(0, 0, genislik, yukseklik), q, bo);
             byte[] jpeg = bo.toByteArray();
-            if (jpeg.length > 0) d.kare(jpeg);
+            if (jpeg.length == 0) return;
+            // Bant genişliği uyarlaması: kare büyükse kaliteyi düşür, küçükse artır.
+            if (jpeg.length > HEDEF_BOYUT) kalite = Math.max(15, q - 6);
+            else if (jpeg.length < KUCUK_BOYUT) kalite = Math.min(65, q + 2);
+            d.kare(jpeg, yon);
         } catch (Throwable ignored) {
         }
     }
@@ -281,87 +287,14 @@ public final class Kamera {
         return out;
     }
 
-    private static final class Dondurulmus {
-        byte[] veri;
-        int w;
-        int h;
-    }
-
-    /** NV21 çerçeveyi saat yönünde 90/180/270 derece döndürür. */
-    private static Dondurulmus dondur(byte[] nv, int w, int h, int derece) {
-        byte[] out = new byte[nv.length];
-        int nw;
-        int nh;
-        if (derece == 180) {
-            nw = w;
-            nh = h;
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
-                    out[y * w + x] = nv[(h - 1 - y) * w + (w - 1 - x)];
-                }
-            }
-            int ofs = w * h;
-            int cw = w / 2;
-            int ch = h / 2;
-            for (int y = 0; y < ch; y++) {
-                for (int x = 0; x < cw; x++) {
-                    int s = ofs + (y * cw + x) * 2;
-                    int q = ofs + ((ch - 1 - y) * cw + (cw - 1 - x)) * 2;
-                    out[q] = nv[s];
-                    out[q + 1] = nv[s + 1];
-                }
-            }
-        } else {
-            nw = h;
-            nh = w;
-            int cw = w / 2;
-            int ch = h / 2;
-            int ofs = w * h;
-            int nofs = nw * nh;
-            if (derece == 90) {
-                for (int y = 0; y < h; y++) {
-                    for (int x = 0; x < w; x++) {
-                        out[(h - 1 - y) + x * h] = nv[y * w + x];
-                    }
-                }
-                for (int y = 0; y < ch; y++) {
-                    for (int x = 0; x < cw; x++) {
-                        int s = ofs + (y * cw + x) * 2;
-                        int q = nofs + ((ch - 1 - y) + x * ch) * 2;
-                        out[q] = nv[s];
-                        out[q + 1] = nv[s + 1];
-                    }
-                }
-            } else { // 270
-                for (int y = 0; y < h; y++) {
-                    for (int x = 0; x < w; x++) {
-                        out[y + (w - 1 - x) * h] = nv[y * w + x];
-                    }
-                }
-                for (int y = 0; y < ch; y++) {
-                    for (int x = 0; x < cw; x++) {
-                        int s = ofs + (y * cw + x) * 2;
-                        int q = nofs + (y + (cw - 1 - x) * ch) * 2;
-                        out[q] = nv[s];
-                        out[q + 1] = nv[s + 1];
-                    }
-                }
-            }
-        }
-        Dondurulmus d = new Dondurulmus();
-        d.veri = out;
-        d.w = nw;
-        d.h = nh;
-        return d;
-    }
-
     private static Size secBoyut(Size[] boyutlar) {
         if (boyutlar == null || boyutlar.length == 0) return null;
         Size en = null;
         long fark = Long.MAX_VALUE;
         for (Size s : boyutlar) {
             if (s.getWidth() > HEDEF_GENISLIK) continue;
-            long d = Math.abs((long) s.getWidth() * s.getHeight() - (long) HEDEF_GENISLIK * 480);
+            long d = Math.abs((long) s.getWidth() * s.getHeight()
+                    - (long) HEDEF_GENISLIK * HEDEF_YUKSEKLIK);
             if (d < fark) {
                 fark = d;
                 en = s;

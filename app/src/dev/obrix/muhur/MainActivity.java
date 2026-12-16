@@ -18,7 +18,6 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 
 import java.lang.ref.WeakReference;
 import java.util.Map;
@@ -31,8 +30,8 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
     private WebView web;
     private FrameLayout kok;
     private FrameLayout videoKatman;
-    private ImageView videoGorunum;
-    private ImageView kendiGorunum;
+    private VideoGorunum videoGorunum;
+    private VideoGorunum kendiGorunum;
     private YerelSunucu sunucu;
     private Kopru kopru;
     private final Handler ana = new Handler(Looper.getMainLooper());
@@ -79,15 +78,12 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
         videoKatman.setBackgroundColor(0xFF000000);
         videoKatman.setVisibility(View.GONE);
         // karşı taraf: tam ekran, kırpılmış (WhatsApp gibi)
-        videoGorunum = new ImageView(this);
-        videoGorunum.setBackgroundColor(0xFF000000);
-        videoGorunum.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        videoGorunum = new VideoGorunum(this);
         videoKatman.addView(videoGorunum, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // kendi kameramız: sağ üstte küçük pencere
-        kendiGorunum = new ImageView(this);
+        kendiGorunum = new VideoGorunum(this);
         kendiGorunum.setBackgroundColor(0xFF111018);
-        kendiGorunum.setScaleType(ImageView.ScaleType.CENTER_CROP);
         kendiGorunum.setVisibility(View.GONE);
         float yog = getResources().getDisplayMetrics().density;
         FrameLayout.LayoutParams kp = new FrameLayout.LayoutParams(
@@ -115,6 +111,7 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(kok);
         Goruntu.bagla(this, videoKatman, videoGorunum, kendiGorunum);
+
 
         sunucu = new YerelSunucu(this);
         try {
@@ -292,6 +289,65 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
                         if (!"true".equals(deger)) moveTaskToBack(true);
                     }
                 });
+    }
+
+    // ---- 15 dakika arka planda kalınca kendini kapat ----
+    private static final long OTO_KAPAT_MS = 15L * 60 * 1000;
+    private final Runnable otoKapatGorevi = new Runnable() {
+        @Override
+        public void run() {
+            uygulamayiKapat();
+        }
+    };
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        ana.removeCallbacks(otoKapatGorevi);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // Ekran döndürme gibi geçici yeniden oluşturmada sayma
+        if (!isChangingConfigurations()) {
+            ana.removeCallbacks(otoKapatGorevi);
+            ana.postDelayed(otoKapatGorevi, OTO_KAPAT_MS);
+        }
+    }
+
+    /** 15 dakika boyunca uygulamaya dönülmediyse: aramayı bitir, Tor'u durdur, servisi kapat, çık. */
+    private void uygulamayiKapat() {
+        try {
+            Cekirdek cek = Cekirdek.varsa();
+            if (cek != null && Arama.var()) Arama.al(this, cek).bitir("Uygulama kapatıldı");
+        } catch (Throwable ignored) {
+        }
+        try {
+            Tor.al(this).durdur();
+        } catch (Throwable ignored) {
+        }
+        try {
+            DinleServisi.durdur(this);
+        } catch (Throwable ignored) {
+        }
+        try {
+            finishAndRemoveTask();
+        } catch (Throwable ignored) {
+            try {
+                finish();
+            } catch (Throwable ignored2) {
+            }
+        }
+        ana.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                } catch (Throwable ignored) {
+                }
+            }
+        }, 500);
     }
 
     @Override

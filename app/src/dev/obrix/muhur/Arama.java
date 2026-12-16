@@ -3,11 +3,14 @@ package dev.obrix.muhur;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
+import android.os.Build;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,6 +20,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -62,6 +66,7 @@ public final class Arama {
     // Gelen JPEG kareleri alım iş parçacığında çözülmesin: tek "en son kare" işçisi.
     private final ExecutorService kareHavuzu = Executors.newSingleThreadExecutor();
     private final AtomicReference<byte[]> bekleyenKare = new AtomicReference<>();
+    private final AtomicInteger bekleyenYon = new AtomicInteger(0);
     private final AtomicBoolean kareCalisiyor = new AtomicBoolean(false);
     private final Runnable kareCevirici = new Runnable() {
         @Override
@@ -74,13 +79,14 @@ public final class Arama {
                         if (bekleyenKare.get() != null && kareCalisiyor.compareAndSet(false, true)) continue;
                         return;
                     }
+                    int yn = bekleyenYon.get();
                     Bitmap bmp = BitmapFactory.decodeByteArray(j, 0, j.length);
                     if (bmp != null) {
                         if (!video) {
                             video = true;
                             olay(durum, "Karşı taraf video gönderiyor");
                         }
-                        Goruntu.kare(bmp);
+                        Goruntu.kare(bmp, yn);
                     }
                 }
             } catch (Throwable t) {
@@ -296,15 +302,47 @@ public final class Arama {
         olay(durum, null);
     }
 
-    /** Hoparlör (true) / kulaklık (false) — AudioManager yönlendirmesini değiştirir. */
+    /** Hoparlör (true) / kulaklık (false) — ses yönlendirmesini değiştirir. */
     public void hoparlor(boolean acik) {
         hoparlorAcik = acik;
+        yonlendir(acik);
+        olay(durum, null);
+    }
+
+    /**
+     * Ses yönlendirmesi: Android 12+ için setCommunicationDevice (hoparlör/kulaklık),
+     * eski sürümler için setSpeakerphoneOn. (MODIFY_AUDIO_SETTINGS izni manifest'te.)
+     */
+    @SuppressWarnings("deprecation")
+    private void yonlendir(boolean hoparlor) {
         try {
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-            if (am != null) am.setSpeakerphoneOn(acik);
-        } catch (Exception ignored) {
+            if (am == null) return;
+            try {
+                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            } catch (Throwable ignored) {
+            }
+            try {
+                am.setSpeakerphoneOn(hoparlor);
+            } catch (Throwable ignored) {
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    int istenen = hoparlor ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                            : AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+                    AudioDeviceInfo sec = null;
+                    for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                        if (d.getType() == istenen) {
+                            sec = d;
+                            break;
+                        }
+                    }
+                    if (sec != null) am.setCommunicationDevice(sec);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
         }
-        olay(durum, null);
     }
 
     public void kamera(boolean acik) {
@@ -344,8 +382,9 @@ public final class Arama {
         }
 
         @Override
-        public void kare(byte[] jpeg) {
+        public void kare(byte[] jpeg, int yon) {
             // Çözme işi alım döngüsünü bloklamasın; ara kareler düşsün, son kare işlensin.
+            bekleyenYon.set(yon);
             bekleyenKare.set(jpeg);
             if (kareCalisiyor.compareAndSet(false, true)) kareHavuzu.execute(kareCevirici);
         }
@@ -362,9 +401,9 @@ public final class Arama {
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         try {
             am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-            am.setSpeakerphoneOn(hoparlorAcik);
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
+        yonlendir(hoparlorAcik);
         int tampon = AudioRecord.getMinBufferSize(HIZ, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT);
         int boyut = Math.max(tampon, ORNEK_SAYISI * 2 * 4);
@@ -385,12 +424,11 @@ public final class Arama {
             bitir("Mikrofon açılamadı");
             return;
         }
+        // Çalma: USAGE_VOICE_COMMUNICATION → hoparlör/kulaklık yönlendirmesine uyar.
         try {
-            calma = new AudioTrack(AudioManager.STREAM_VOICE_CALL, HIZ,
-                    AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    Math.max(tampon, ORNEK_SAYISI * 2 * 6), AudioTrack.MODE_STREAM);
+            calma = sesCikisKur();
             calma.play();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             try {
                 calma = new AudioTrack(AudioManager.STREAM_MUSIC, HIZ,
                         AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
@@ -401,6 +439,8 @@ public final class Arama {
                 return;
             }
         }
+        // Track kurulduktan sonra yönlendirmeyi tazele (bazı cihazlar mod değişiminde sıfırlar)
+        yonlendir(hoparlorAcik);
         gonderParcasi = new Thread(this::sesGonderDongusu, "arama-ses");
         gonderParcasi.setDaemon(true);
         gonderParcasi.start();
@@ -412,14 +452,72 @@ public final class Arama {
         if (video && kameraAcik) kameraBasla();
     }
 
+    private AudioTrack sesCikisKur() {
+        int tampon = Math.max(AudioTrack.getMinBufferSize(HIZ, AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT), ORNEK_SAYISI * 2 * 8);
+        AudioAttributes aa = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build();
+        AudioFormat af = new AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(HIZ)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build();
+        return new AudioTrack.Builder()
+                .setAudioAttributes(aa)
+                .setAudioFormat(af)
+                .setBufferSizeInBytes(tampon)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build();
+    }
+
+    private volatile long sonPip = 0;
+
+    // Kare gönderimi kamera geri çağrısını bekletmesin: ayrı iş parçacığı en son kareyi yollar.
+    private final AtomicReference<byte[]> gonderilecekKare = new AtomicReference<>();
+    private final AtomicInteger gonderilecekYon = new AtomicInteger(0);
+    private volatile boolean kareGonderimCalisiyor;
+
+    private void kareGonderiminiBaslat() {
+        if (kareGonderimCalisiyor) return;
+        kareGonderimCalisiyor = true;
+        Thread t = new Thread(() -> {
+            while (calisiyor) {
+                byte[] j = gonderilecekKare.getAndSet(null);
+                if (j == null) {
+                    try {
+                        Thread.sleep(3);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    continue;
+                }
+                int y = gonderilecekYon.get();
+                Medya m = medya;
+                if (m != null) m.gonderKare(j, y);
+            }
+        }, "arama-kare-gonder");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void kameraBasla() {
         if (!video || !kameraAcik || !Izinler.kameraVar(ctx)) return;
-        Kamera.basla(ctx, jpeg -> {
-            Medya m = medya;
-            if (m != null && calisiyor) m.gonderKare(jpeg);
-            // Kendi kameramızı küçük pencerede göster (gönderilen karenin aynısı)
-            Bitmap kb = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-            if (kb != null) Goruntu.kendiKare(kb);
+        kareGonderiminiBaslat();
+        Kamera.basla(ctx, new Kamera.KareDinleyici() {
+            @Override
+            public void kare(byte[] jpeg, int yon) {
+                // Gönderim ayrı iş parçacığında; ara kareler düşsün, en son kare gitsin.
+                gonderilecekYon.set(yon);
+                gonderilecekKare.set(jpeg);
+                // Kendi kameramızı küçük pencerede göster (kare çözme ~8 fps'e sınırlı)
+                long simdi = System.currentTimeMillis();
+                if (simdi - sonPip < 120) return;
+                sonPip = simdi;
+                Bitmap kb = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+                if (kb != null) Goruntu.kendiKare(kb, yon);
+            }
         });
         // Kamera açılamadıysa ya da önizleme hiç kare üretmiyorsa kullanıcı sessizce
         // "görüntü yok" görmesin: nedeni yaz. (Camera2 oturumu birkaç saniye sürebilir,
@@ -504,6 +602,8 @@ public final class Arama {
         }
         kayit = null;
         calma = null;
+        gonderilecekKare.set(null);
+        kareGonderimCalisiyor = false;
         bekleyenKare.set(null);
         Kamera.durdur();
         Goruntu.kapat();
@@ -516,6 +616,12 @@ public final class Arama {
         medya = null;
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    am.clearCommunicationDevice();
+                } catch (Throwable ignored) {
+                }
+            }
             am.setMode(AudioManager.MODE_NORMAL);
             am.setSpeakerphoneOn(false);
         } catch (Exception ignored) {
