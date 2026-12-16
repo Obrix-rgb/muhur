@@ -703,10 +703,12 @@
         '<b>doğrudan gruba katılır</b>. Kodu yalnız güvendiğin kişilerle paylaş.</div>' +
         '<div class="kod" id="grup-kod-metin">' + kacis(r.kod) + '</div>' +
         '<div class="dugme-satir"><button id="p-iptal">Kapat</button>' +
-        '<button class="birincil" id="p-grup-kod-kopyala">Kodu kopyala</button></div>');
+        '<button class="birincil" id="p-grup-kod-kopyala">Kodu kopyala</button></div>' +
+        '<button class="mini vurgulu" id="p-grup-qr-okut" style="width:100%;margin-top:10px">▦ Başka grubun QR\'ını okut (katıl)</button>');
       try { qrCanvasCiz('qr-grup', r.kod, 900); } catch (e) { toast('QR çizilemedi'); }
       $('#p-iptal').addEventListener('click', panelKapat);
       $('#p-grup-kod-kopyala').addEventListener('click', function () { kopyala(r.kod); });
+      $('#p-grup-qr-okut').addEventListener('click', qrOkut);
     });
   }
 
@@ -1288,7 +1290,7 @@
     panel('<h3>Davet koduyla kişi ekle</h3>' +
       '<div class="ipucu">Karşı tarafın <b>Ayarlar → Davet kodum</b> ekranındaki kodu yapıştır ya da ' +
       'karşı tarafın <b>davet kartındaki QR\'ı</b> okut. Eklediğinde ona bir <b>mesaj isteği</b> gider; ' +
-      'kabul edince yazışabilirsiniz.</div>' +
+      'kabul edince yazışabilirsiniz.<br><b>Grup QR\'ı</b> okutursan (MHRG1…) doğrudan gruba katılırsın.</div>' +
       '<button class="mini vurgulu" id="p-qr-okut" style="width:100%;margin-bottom:12px">QR okut (kamera)</button>' +
       '<label>Davet kodu</label>' +
       '<textarea class="kod" id="p-kod" placeholder="MHR1… (kodu yapıştır)"></textarea>' +
@@ -1326,7 +1328,8 @@
         '<div style="flex:1">' + kacis(k.nick || k.kullanici) + '</div></div>';
     });
     h += '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
-      '<button class="birincil" id="p-olustur">Oluştur</button></div>';
+      '<button class="birincil" id="p-olustur">Oluştur</button></div>' +
+      '<button class="mini vurgulu" id="p-grup-katil-qr" style="width:100%;margin-top:10px">▦ QR okut → gruba katıl</button>';
     panel(h);
     $$('#panel .secim').forEach(function (el) {
       el.addEventListener('click', function (ev) {
@@ -1336,6 +1339,7 @@
       });
     });
     $('#p-iptal').addEventListener('click', panelKapat);
+    $('#p-grup-katil-qr').addEventListener('click', qrOkut);
     $('#p-olustur').addEventListener('click', function () {
       var ad = $('#p-grupad').value.trim();
       if (!ad) return toast('Grup adı gir');

@@ -12,7 +12,7 @@ public final class Bildirim {
     public static final int ID_ARAMA = 2;
     public static final int ID_MESAJ = 1;
     public static final int ID_SERVIS = 3;
-    public static final String K_ARAMA = "aramalar";
+    public static final String K_ARAMA = "aramalar_sessiz";
     public static final String K_MESAJ = "mesajlar";
 
     private Bildirim() {
@@ -26,8 +26,10 @@ public final class Bildirim {
         NotificationChannel notificationChannel = new NotificationChannel(K_MESAJ, "Mesajlar", 3);
         notificationChannel.setDescription("Gelen mesajlar");
         notificationManager.createNotificationChannel(notificationChannel);
-        NotificationChannel notificationChannel2 = new NotificationChannel(K_ARAMA, "Aramalar", 4);
-        notificationChannel2.setDescription("Gelen sesli aramalar");
+        NotificationChannel notificationChannel2 = new NotificationChannel(K_ARAMA, "Aramalar", 2);
+        notificationChannel2.setDescription("Gelen aramalar (sessiz: zil sesi ayrıca çalar)");
+        notificationChannel2.setSound(null, null);
+        notificationChannel2.enableVibration(false);
         notificationManager.createNotificationChannel(notificationChannel2);
     }
 

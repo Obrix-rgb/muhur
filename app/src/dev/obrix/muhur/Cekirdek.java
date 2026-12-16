@@ -1397,6 +1397,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             if (m != null) mime = m;
         } catch (Exception ignored) {
         }
+        if (boy > 1024L * 1024 * 1024) return hata("Dosya 1 GB'tan büyük");
         String dosyaId = UUID.randomUUID().toString().replace("-", "");
         File hedef = medyaDosya(dosyaId);
         try (InputStream in = ctx.getContentResolver().openInputStream(uri);
@@ -1409,9 +1410,9 @@ public final class Cekirdek implements Ag.Dinleyici {
             return hata("Dosya kopyalanamadı: " + e.getMessage());
         }
         boy = hedef.length();
-        if (boy > 200L * 1024 * 1024) {
+        if (boy > 1024L * 1024 * 1024) {
             hedef.delete();
-            return hata("Dosya 200 MB'tan büyük");
+            return hata("Dosya 1 GB'tan büyük");
         }
         String msgId = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis();
@@ -1446,7 +1447,7 @@ public final class Cekirdek implements Ag.Dinleyici {
                                String ad, long boy, String mime, long ts) {
         List<String> hd = hedefler(sohbet);
         File f = medyaDosya(dosyaId);
-        int parcaBoy = 48 * 1024;
+        int parcaBoy = 256 * 1024;
         int toplamParca = (int) Math.max(1, (boy + parcaBoy - 1) / parcaBoy);
         boolean hataVar = false;
         try (FileInputStream fis = new FileInputStream(f)) {

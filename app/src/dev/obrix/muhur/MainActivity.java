@@ -17,6 +17,7 @@ import android.webkit.ConsoleMessage;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.view.TextureView;
 import android.widget.FrameLayout;
 
 import java.lang.ref.WeakReference;
@@ -30,6 +31,7 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
     private WebView web;
     private FrameLayout kok;
     private FrameLayout videoKatman;
+    private TextureView avcGorunum;
     private VideoGorunum videoGorunum;
     private VideoGorunum kendiGorunum;
     private YerelSunucu sunucu;
@@ -77,7 +79,11 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
         videoKatman = new FrameLayout(this);
         videoKatman.setBackgroundColor(0xFF000000);
         videoKatman.setVisibility(View.GONE);
-        // karşı taraf: tam ekran, kırpılmış (WhatsApp gibi)
+        // karşı taraf H.264 akışı: donanım çözücü doğrudan buraya çizer
+        avcGorunum = new TextureView(this);
+        videoKatman.addView(avcGorunum, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // karşı taraf (JPEG yedek yol): tam ekran, kırpılmış (WhatsApp gibi)
         videoGorunum = new VideoGorunum(this);
         videoKatman.addView(videoGorunum, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -110,7 +116,7 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
         kok.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(kok);
-        Goruntu.bagla(this, videoKatman, videoGorunum, kendiGorunum);
+        Goruntu.bagla(this, videoKatman, avcGorunum, videoGorunum, kendiGorunum);
 
 
         sunucu = new YerelSunucu(this);

@@ -287,6 +287,13 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   getir('#btn-ayar-kapat').click();
   await bekle(20);
 
+  // ---- grup davet paneli: QR okut düğmesi ----
+  getir('#yan-sunucu-davet').click();
+  await bekle(60);
+  ok(getir('#p-grup-qr-okut') !== null, 'grup davet panelinde "QR okut (katıl)" düğmesi var');
+  getir('#p-iptal').click();
+  await bekle(20);
+
   // ---- arama katmanı ----
   sandbox.__olay({ olay: 'arama', veri: { durum: 'gelen', uid: 'ABCDE-FGHIJ', nick: 'Kartal', video: false } });
   await bekle(30);

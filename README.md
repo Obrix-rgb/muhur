@@ -31,10 +31,10 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **QR**: üretme (kendi ISO/IEC 18004 kodlayıcımız, `app/assets/ui/qr.js`) ve kamera ile okuma
   (ZXing core 3.5.3, Apache-2.0).
 - **Davet kartı**: QR'lı PNG kart; paylaş veya galeriye kaydet.
-- **Görüntülü arama**: **Ayarlar → Görüntülü arama kalitesi**'nden 1080p / 720p / 480p ve
-  60 / 30 fps seçilir (varsayılan 720p · 30 fps). JPEG kalitesi bant genişliğine göre
-  kendiliğinden ayarlanır (30 fps'te hedef 40 KB, 60 fps'te 28 KB/kare; kalite 10–70).
-  Kare hızı cihazın desteklediği en yakın AE aralığına oturur; yön paket başlığında taşınır.
+- **Görüntülü arama (gerçek video)**: H.264/AVC donanım kodlayıcı (MediaCodec Surface) → UDP
+  erişim birimleri → karşı tarafta donanım çözücü (TextureView). Ayarlar'dan 1080p/720p/480p ve
+  60/30 fps seçilir; bitrate çözünürlük×fps'e göre 0,5–5 Mbit/s. Cihaz H.264 kodlayamazsa
+  otomatik olarak JPEG kare yoluna düşer (uyumluluk).
 - **Otomatik kapanma**: uygulamadan çıktıktan 15 dakika sonra kendini kapatır (arama biter,
   Tor ve dinleme servisi durur, görev kaldırılır).
 - **Güncelleme**: GitHub Releases (`releases/latest`) denetlenir; yeni sürüm varsa uygulama
