@@ -267,6 +267,26 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(getir('#gorunum-ayarlar').innerHTML.indexOf('Ayarlar') >= 0, 'ayarlar başlığı çizildi');
   ok(sandbox.__geri() === true && getir('#gorunum-ayarlar').classList.contains('gizli'), 'geri tuşu ayarları kapattı');
 
+  // görüntülü arama kalitesi ayarları
+  getir('#ray-ayar').click();
+  await bekle(40);
+  ok(getir('#video-coz') !== null && getir('#gorunum-ayarlar').innerHTML.indexOf('data-vcoz="1080"') >= 0,
+    'ayarlar: çözünürlük seçenekleri (1080/720/480)');
+  ok(getir('#video-fps') !== null && getir('#gorunum-ayarlar').innerHTML.indexOf('data-vfps="60"') >= 0,
+    'ayarlar: kare hızı seçenekleri (60/30)');
+  const onceA = cagrilanlar.length;
+  getir('#video-coz').setAttribute('data-vcoz', '1080');
+  getir('#video-coz').click();
+  await bekle(40);
+  ok(cagrilanlar.slice(onceA).indexOf('ayarYaz') >= 0, 'çözünürlük seçimi ayarYaz ile kaydedildi');
+  ok(getir('#gorunum-ayarlar').innerHTML.indexOf('1080p') >= 0, 'ayarlar: seçili çözünürlük 1080p');
+  getir('#video-fps').setAttribute('data-vfps', '60');
+  getir('#video-fps').click();
+  await bekle(40);
+  ok(getir('#gorunum-ayarlar').innerHTML.indexOf('60 fps') >= 0, 'ayarlar: seçili kare hızı 60 fps');
+  getir('#btn-ayar-kapat').click();
+  await bekle(20);
+
   // ---- arama katmanı ----
   sandbox.__olay({ olay: 'arama', veri: { durum: 'gelen', uid: 'ABCDE-FGHIJ', nick: 'Kartal', video: false } });
   await bekle(30);

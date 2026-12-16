@@ -37,11 +37,30 @@ public final class Kamera {
         void kare(byte[] jpeg, int yon);
     }
 
-    private static final long ARALIK_MS = 33;    // 30 fps
-    private static final int HEDEF_GENISLIK = 1280;
-    private static final int HEDEF_YUKSEKLIK = 720;
-    private static final int HEDEF_BOYUT = 40000;   // kare başına üst sınır (bayt)
-    private static final int KUCUK_BOYUT = 18000;   // altındaysa kalite artırılır
+    // Ayarlardan seçilir (Kamera.hedefAyarla); varsayılan 720p / 30 fps.
+    private static volatile int hedefGenislik = 1280;
+    private static volatile int hedefYukseklik = 720;
+    private static volatile int aralikMs = 33;
+    private static volatile int fpsHedef = 30;
+
+    /** Ayarlar: çözünürlük (ör. 1920×1080) ve kare hızı (30 / 60). Bir sonraki açılışta geçerli. */
+    public static synchronized void hedefAyarla(int g, int y, int fps) {
+        if (g < 160 || y < 120) return;
+        hedefGenislik = g;
+        hedefYukseklik = y;
+        fpsHedef = fps >= 50 ? 60 : 30;
+        aralikMs = fpsHedef == 60 ? 16 : 33;
+        kalite = 45;
+    }
+
+    public static int hedefGenislik() { return hedefGenislik; }
+    public static int hedefYukseklik() { return hedefYukseklik; }
+    public static int hedefFps() { return fpsHedef; }
+
+    /** Kare başına hedef boyut: 30 fps'te 40 KB, 60 fps'te 28 KB. */
+    private static int hedefBoyut() {
+        return fpsHedef == 60 ? 28000 : 40000;
+    }
 
     private static HandlerThread ip;
     private static Handler isleyici;
@@ -183,10 +202,13 @@ public final class Kamera {
                                                         CaptureRequest.CONTROL_MODE_AUTO);
                                             } catch (Throwable ignored) {
                                             }
-                                            // 30 fps: sabit çerçeve süresi aralığı (desteklenirse)
+                                            // Kare hızı: cihazın desteklediği aralıklardan hedefe en yakın üst sınırı seç
                                             try {
-                                                b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                                                        new android.util.Range<>(30, 30));
+                                                android.util.Range<Integer> secili =
+                                                        fpsAraligi(ch, fpsHedef);
+                                                if (secili != null) {
+                                                    b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, secili);
+                                                }
                                             } catch (Throwable ignored) {
                                             }
                                             s.setRepeatingRequest(b.build(), null, isleyici);
@@ -226,7 +248,7 @@ public final class Kamera {
 
     private static void kareIsle(Image im) {
         long simdi = System.currentTimeMillis();
-        if (simdi - sonGonderim < ARALIK_MS) return;
+        if (simdi - sonGonderim < aralikMs) return;
         sonGonderim = simdi;
         KareDinleyici d = dinleyici;
         if (d == null || !acik) return;
@@ -245,8 +267,9 @@ public final class Kamera {
             byte[] jpeg = bo.toByteArray();
             if (jpeg.length == 0) return;
             // Bant genişliği uyarlaması: kare büyükse kaliteyi düşür, küçükse artır.
-            if (jpeg.length > HEDEF_BOYUT) kalite = Math.max(15, q - 6);
-            else if (jpeg.length < KUCUK_BOYUT) kalite = Math.min(65, q + 2);
+            int hb = hedefBoyut();
+            if (jpeg.length > hb) kalite = Math.max(10, q - 6);
+            else if (jpeg.length < hb / 2) kalite = Math.min(70, q + 2);
             d.kare(jpeg, yon);
         } catch (Throwable ignored) {
         }
@@ -278,13 +301,50 @@ public final class Kamera {
         int vp = pl[2].getPixelStride();
         int cw = w / 2;
         int ch = h / 2;
+        // Renk düzlemlerini toplu oku (ByteBuffer.get döngüsü 1080p'de çok yavaş kalıyor)
+        byte[] ua = new byte[Math.min(ub.capacity(), Math.max(us * ch, cw * up))];
+        byte[] va = new byte[Math.min(vb.capacity(), Math.max(vs * ch, cw * vp))];
+        try {
+            ub.position(0);
+            ub.get(ua, 0, ua.length);
+            vb.position(0);
+            vb.get(va, 0, va.length);
+        } catch (Throwable ignored) {
+        }
         for (int row = 0; row < ch; row++) {
+            int uo = row * us;
+            int vo = row * vs;
             for (int col = 0; col < cw; col++) {
-                out[pos++] = vb.get(row * vs + col * vp);
-                out[pos++] = ub.get(row * us + col * up);
+                out[pos++] = va[vo + col * vp];
+                out[pos++] = ua[uo + col * up];
             }
         }
         return out;
+    }
+
+    /** Hedef fps'e en yakın (üst sınırı aşmayan) AE çerçeve hızı aralığı. */
+    private static android.util.Range<Integer> fpsAraligi(CameraCharacteristics ch, int hedef) {
+        try {
+            android.util.Range<Integer>[] araliklar =
+                    ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            if (araliklar == null) return null;
+            android.util.Range<Integer> en = null;
+            int enIyi = 0;
+            for (android.util.Range<Integer> r : araliklar) {
+                if (r == null) continue;
+                int ust = r.getUpper();
+                if (ust > hedef) continue;
+                // önce sabit (alt=üst) aralık, yoksa en yüksek üst sınır
+                boolean sabit = r.getLower().equals(ust);
+                if (en == null || ust > enIyi || (ust == enIyi && sabit && !en.getLower().equals(en.getUpper()))) {
+                    en = r;
+                    enIyi = ust;
+                }
+            }
+            return en;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static Size secBoyut(Size[] boyutlar) {
@@ -292,9 +352,9 @@ public final class Kamera {
         Size en = null;
         long fark = Long.MAX_VALUE;
         for (Size s : boyutlar) {
-            if (s.getWidth() > HEDEF_GENISLIK) continue;
+            if (s.getWidth() > hedefGenislik) continue;
             long d = Math.abs((long) s.getWidth() * s.getHeight()
-                    - (long) HEDEF_GENISLIK * HEDEF_YUKSEKLIK);
+                    - (long) hedefGenislik * hedefYukseklik);
             if (d < fark) {
                 fark = d;
                 en = s;

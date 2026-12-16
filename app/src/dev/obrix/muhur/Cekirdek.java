@@ -408,6 +408,10 @@ public final class Cekirdek implements Ag.Dinleyici {
         m.put("tor", torDurum());
         m.put("boyut", depo.boyut());
         m.put("surum", surumAdi());
+        Map<String, Object> video = new LinkedHashMap<>();
+        video.put("cozunurluk", depo.ayar("video_cozunurluk", "720"));
+        video.put("fps", depo.ayar("video_fps", "30"));
+        m.put("video", video);
         return m;
     }
 

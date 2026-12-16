@@ -502,8 +502,27 @@ public final class Arama {
         t.start();
     }
 
+    /** Ayarlardan seçilen görüntülü arama çözünürlüğü/kare hızı (1080p/720p/480p · 60/30). */
+    private void videoAyariUygula() {
+        String c = "720";
+        String f = "30";
+        try {
+            if (cek != null && cek.depo != null) {
+                c = cek.depo.ayar("video_cozunurluk", "720");
+                f = cek.depo.ayar("video_fps", "30");
+            }
+        } catch (Throwable ignored) {
+        }
+        int w = 1280, h = 720;
+        if ("1080".equals(c)) { w = 1920; h = 1080; }
+        else if ("480".equals(c)) { w = 854; h = 480; }
+        int fps = "60".equals(f) ? 60 : 30;
+        Kamera.hedefAyarla(w, h, fps);
+    }
+
     private void kameraBasla() {
         if (!video || !kameraAcik || !Izinler.kameraVar(ctx)) return;
+        videoAyariUygula();
         kareGonderiminiBaslat();
         Kamera.basla(ctx, new Kamera.KareDinleyici() {
             @Override

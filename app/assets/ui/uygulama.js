@@ -39,6 +39,7 @@
     sohbet: null, kanal: '', mesajlar: [], kanallar: [],
     istekler: [], tor: {}, agPort: 47111, guncelleme: null,
     arama: { durum: 'yok' }, mikrofonKapali: false, kameraAcik: true, hoparlor: true,
+    video: { cozunurluk: '720', fps: '30' },
     sonYazma: 0,
     yuzdeler: {}
   };
@@ -457,6 +458,7 @@
       S.agPort = (g.ag && g.ag.port) || 47111;
       S.tor = g.tor || {};
       if (g.surum) S.surum = g.surum;
+      if (g.video) S.video = { cozunurluk: String(g.video.cozunurluk || '720'), fps: String(g.video.fps || '30') };
       if (typeof S.oto === 'undefined') S.oto = true;
       S.tor.adres = (g.tor && g.tor.onion)
         ? (g.tor.onion + ':' + ((g.ag && g.ag.port) || 47111)) : '';
@@ -845,6 +847,24 @@
       '<div class="kod" id="ben-davet" style="margin-top:12px">' + kacis(S.davet || '—') + '</div>' +
       '</div>';
 
+    h += '<div class="kutu"><h4>Görüntülü arama kalitesi</h4>' +
+      '<div class="bilgi">Bir sonraki aramada geçerli olur. Bağlantı yavaşsa görüntü kalitesi ' +
+      'kendiliğinden düşürülür; kare hızı cihazın desteklediği en yakın değere ayarlanır.</div>' +
+      '<div class="dikey-satir"><span>Çözünürlük</span><span class="deger">' +
+      kacis(S.video.cozunurluk) + 'p</span></div>' +
+      '<div class="dugme-satir" id="video-coz">' +
+      ['1080', '720', '480'].map(function (v) {
+        return '<button class="mini' + (S.video.cozunurluk === v ? ' vurgulu' : '') +
+          '" data-vcoz="' + v + '">' + v + 'p</button>';
+      }).join('') + '</div>' +
+      '<div class="dikey-satir"><span>Kare hızı</span><span class="deger">' +
+      kacis(S.video.fps) + ' fps</span></div>' +
+      '<div class="dugme-satir" id="video-fps">' +
+      ['60', '30'].map(function (v) {
+        return '<button class="mini' + (S.video.fps === v ? ' vurgulu' : '') +
+          '" data-vfps="' + v + '">' + v + ' fps</button>';
+      }).join('') + '</div></div>';
+
     h += '<div class="kutu"><h4>Bağlantı</h4>' +
       '<div class="bilgi">Sunucu yok. Her cihaz kendi <b>.onion</b> adresini kendisi barındırır; ' +
       'mesajlar Tor ağı üzerinden eşten eşe, uçtan uca şifreli gider. Arada veriyi saklayan bir sunucu yoktur.</div>' +
@@ -913,6 +933,20 @@
         S.anahtar = r.anahtar;
         kopyala(anahtarGosterim(r.anahtar));
       });
+    });
+    var vc = document.getElementById('video-coz');
+    if (vc) vc.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.getAttribute ? ev.target.getAttribute('data-vcoz') : null;
+      if (!b) return;
+      S.video.cozunurluk = String(b);
+      cagir('ayarYaz', { a: 'video_cozunurluk', b: String(b) }).then(function () { ayarlariCiz(); });
+    });
+    var vf = document.getElementById('video-fps');
+    if (vf) vf.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.getAttribute ? ev.target.getAttribute('data-vfps') : null;
+      if (!b) return;
+      S.video.fps = String(b);
+      cagir('ayarYaz', { a: 'video_fps', b: String(b) }).then(function () { ayarlariCiz(); });
     });
     var tb = document.getElementById('btn-tor');
     if (tb) tb.addEventListener('click', function () {
