@@ -1,0 +1,15 @@
+# derleme çıktıları
+yap/
+*.apk
+*.idsig
+
+# imza anahtarları (depoya KONMAZ)
+keys/
+*.jks
+*.keystore
+*.p12
+
+# yerel
+.idea/
+*.iml
+.DS_Store

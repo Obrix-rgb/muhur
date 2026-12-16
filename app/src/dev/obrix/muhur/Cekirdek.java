@@ -1,0 +1,1378 @@
+package dev.obrix.muhur;
+
+import android.content.Context;
+import android.net.Uri;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Uygulamanın beyni: hesap, Tor, mesajlaşma, dosya, gruplar/kanallar, istekler,
+ * arama yönlendirmesi ve güncelleme denetimi. Tüm durum cihazda tutulur.
+ */
+public final class Cekirdek implements Ag.Dinleyici {
+    private static final Cekirdek[] ORNEK = new Cekirdek[1];
+
+    public final Context ctx;
+    public final Depo depo;
+    public final ExecutorService isler = Executors.newFixedThreadPool(4);
+    public Kimlik kimlik;
+    public Ag ag;
+    private volatile Kopru kopru;
+    private volatile boolean acik;
+    private final Map<String, GelenDosya> gelenDosyalar = new LinkedHashMap<>();
+
+    public static synchronized Cekirdek al(Context c) {
+        if (ORNEK[0] == null) ORNEK[0] = new Cekirdek(c.getApplicationContext());
+        return ORNEK[0];
+    }
+
+    public static synchronized Cekirdek varsa() {
+        return ORNEK[0];
+    }
+
+    private Cekirdek(Context c) {
+        this.ctx = c;
+        this.depo = new Depo(c);
+    }
+
+    public void kopruAyarla(Kopru k) {
+        this.kopru = k;
+    }
+
+    public boolean acik() {
+        return acik;
+    }
+
+    // ---------------- olay yayını ----------------
+    public void olay(String ad, Object veri) {
+        Kopru k = kopru;
+        if (k != null) k.olay(ad, veri);
+    }
+
+    public void yenile() {
+        olay("yenile", null);
+    }
+
+    public File medyaDir() {
+        File d = new File(ctx.getFilesDir(), "medya");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    public File medyaDosya(String kimlik) {
+        return new File(medyaDir(), kimlik);
+    }
+
+    // ---------------- hesap ----------------
+    public Map<String, Object> hesapDurumu() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("kurulu", depo.hesapVar());
+        m.put("acik", acik);
+        Map<String, Object> h = depo.hesapOku();
+        if (h != null) {
+            m.put("kullanici", h.get("kullanici"));
+            m.put("nick", h.get("nick"));
+            m.put("uid", h.get("uid"));
+            m.put("hesapNo", h.get("kullanici"));
+        }
+        m.put("oto", "1".equals(depo.ayar("oto_giris", "1"))
+                && depo.ayar("oto_anahtar", "").length() > 20);
+        m.put("surum", surumAdi());
+        return m;
+    }
+
+    /** Yeni hesap: yalnız takma ad yeter. Anahtar çifti cihazda üretilir, sunucu yok. */
+    public Map<String, Object> hesapOlustur(String nick) {
+        if (depo.hesapVar()) return hata("Bu cihazda zaten bir hesap var");
+        nick = nick == null ? "" : nick.trim();
+        if (nick.isEmpty()) return hata("Takma adını yaz (özellikle istediğin adı seçebilirsin)");
+        if (nick.length() > 32) nick = nick.substring(0, 32);
+        byte[] tohum = Hesap.tohumUret();
+        Kimlik yeni = Kimlik.tohumla(nick, tohum);
+        hesabiKaydet(yeni, tohum);
+        Map<String, Object> r = baslat(yeni);
+        r.put("anahtar", Hesap.anahtarKodu(tohum));
+        r.put("hesapNo", yeni.hesapNo);
+        r.put("yeniHesap", Boolean.TRUE);
+        return r;
+    }
+
+    /**
+     * Giriş: yalnızca hesap anahtarı (+ gerekiyorsa takma ad).
+     * Aynı cihazdaki hesapla uyuşmazsa hata; anahtar yeni cihazda hesabı baştan kurar.
+     */
+    public Map<String, Object> giris(String anahtarKodu, String nick) {
+        byte[] tohum = Hesap.anahtarOku(anahtarKodu);
+        if (tohum == null) {
+            return hata("Hesap anahtarı geçersiz. 50 karakter: 10 grup, 5'er harf/rakam (A-Z, 2-7).");
+        }
+        Map<String, Object> h = depo.hesapOku();
+        if (h != null) {
+            return tohumIleBaslat(tohum);
+        }
+        nick = nick == null ? "" : nick.trim();
+        if (nick.isEmpty()) return hata("Bu cihazda hesap yok: takma adını da yaz");
+        if (nick.length() > 32) nick = nick.substring(0, 32);
+        Kimlik k = Kimlik.tohumla(nick, tohum);
+        hesabiKaydet(k, tohum);
+        Map<String, Object> r = baslat(k);
+        r.put("hesapNo", k.hesapNo);
+        return r;
+    }
+
+    private void hesabiKaydet(Kimlik k, byte[] tohum) {
+        byte[] sarma = Kripto.hkdf(tohum, Kripto.sha256("muhur-kimlik|".getBytes()), "sarma", 32);
+        byte[] nonce = Kripto.rastgele(12);
+        byte[] ct = Kripto.sifrele(sarma, nonce, k.ozelDer());
+        depo.hesapYaz(k.hesapNo, k.nick, k.uid, "", 0, "",
+                k.pubB64(), Kripto.b64(Kripto.birlestir(nonce, ct)));
+        kasaAc(tohum);
+        otoKaydet(tohum);
+    }
+
+    private Map<String, Object> tohumIleBaslat(byte[] tohum) {
+        Map<String, Object> h = depo.hesapOku();
+        if (h == null) return hata("Bu cihazda hesap yok");
+        try {
+            byte[] sarma = Kripto.hkdf(tohum, Kripto.sha256("muhur-kimlik|".getBytes()), "sarma", 32);
+            byte[] paket = Kripto.b64c(String.valueOf(h.get("sifreli_ozel")));
+            byte[] ozel = Kripto.coz(sarma, Kripto.kes(paket, 0, 12), Kripto.kes(paket, 12, paket.length));
+            Kimlik k = new Kimlik(String.valueOf(h.get("kullanici")), String.valueOf(h.get("nick")),
+                    Kripto.b64c(String.valueOf(h.get("pub"))), Kripto.ecOzel(ozel));
+            kasaAc(tohum);
+            otoKaydet(tohum);
+            java.util.Arrays.fill(tohum, (byte) 0);
+            return baslat(k);
+        } catch (Exception e) {
+            return hata("Bu hesap anahtarı bu cihazdaki hesapla uyuşmuyor");
+        }
+    }
+
+    /** Hesap anahtarını yeniden göster (keystore'da saklıysa). */
+    public Map<String, Object> anahtarGoster() {
+        if (!acik || kimlik == null) return hata("Önce giriş yap");
+        byte[] tohum = Kasa.coz(ctx);
+        if (tohum == null || tohum.length != Hesap.TOHUM_UZUNLUK) {
+            return hata("Anahtar bu cihazda saklı değil: Ayarlar > Oturum'dan korumayı açmalısın");
+        }
+        Map<String, Object> m = basarili("");
+        m.put("anahtar", Hesap.anahtarKodu(tohum));
+        m.put("hesapNo", kimlik.hesapNo);
+        java.util.Arrays.fill(tohum, (byte) 0);
+        return m;
+    }
+
+    /** Bir hesap numarasının verilen açık anahtara ait olup olmadığını doğrular. */
+    public Map<String, Object> hesapDogrula(String hesapNo, String pubB64) {
+        String no = hesapNo == null ? "" : hesapNo.replaceAll("[^0-9]", "");
+        if (!Hesap.hesapNoGecerli(no)) return hata("Hesap numarası geçersiz (11 hane, denetim hanesi tutmuyor)");
+        byte[] pub = Kripto.b64c(pubB64);
+        if (pub.length < 60) return hata("Açık anahtar okunamadı");
+        String hesaplanan = Hesap.hesapNo(pub);
+        Map<String, Object> m = basarili(hesaplanan.equals(no) ? "Aynı: bu anahtar bu hesap numarasına ait"
+                : "Farklı: bu anahtar " + hesaplanan + " numarasına ait");
+        m.put("ayni", hesaplanan.equals(no));
+        m.put("hesaplanan", hesaplanan);
+        return m;
+    }
+
+    private void otoKaydet(byte[] anahtar) {
+        if (!"1".equals(depo.ayar("oto_giris", "1"))) {
+            depo.ayarYaz("oto_anahtar", "");
+            return;
+        }
+        boolean ok = Kasa.sakla(ctx, anahtar);
+        if (!ok) depo.ayarYaz("oto_giris", "0");
+    }
+
+    public Map<String, Object> otomatikGiris() {
+        if (acik) return basarili("zaten açık");
+        if (!depo.hesapVar()) return hata("Hesap yok");
+        if (!"1".equals(depo.ayar("oto_giris", "1"))) return hata("Otomatik giriş kapalı");
+        byte[] tohum = Kasa.coz(ctx);
+        if (tohum == null) return hata("Saklanan anahtar okunamadı");
+        if (tohum.length != Hesap.TOHUM_UZUNLUK) return hata("Saklanan anahtar bu sürümle uyumlu değil; hesap anahtarını gir");
+        return tohumIleBaslat(tohum);
+    }
+
+    public Map<String, Object> otoGiris(boolean acikMi) {
+        depo.ayarYaz("oto_giris", acikMi ? "1" : "0");
+        if (!acikMi) {
+            depo.ayarYaz("oto_anahtar", "");
+            Kasa.sil(ctx);
+            return basarili("Uygulama kapanınca şifre sorulacak");
+        }
+        if (kimlik == null) return hata("Önce giriş yap");
+        return basarili("Açık: uygulama kapanınca oturum korunur");
+    }
+
+    public Map<String, Object> cikisYap() {
+        depo.ayarYaz("oto_anahtar", "");
+        Kasa.sil(ctx);
+        kilitlen();
+        return basarili("Çıkış yapıldı");
+    }
+
+    private void kasaAc(byte[] parolaAnahtari) {
+        byte[] kasa = Kripto.hkdf(parolaAnahtari, Kripto.sha256("obx-kasa|".getBytes()), "kasa", 32);
+        Depo.kasaAyarla(kasa);
+    }
+
+    private Map<String, Object> baslat(Kimlik k) {
+        this.kimlik = k;
+        this.acik = true;
+        try {
+            ag = new Ag(k, this);
+            ag.basla();
+        } catch (Exception e) {
+            olay("hata", "Ağ başlatılamadı: " + e.getMessage());
+        }
+        // Kayıtlı kişilerin onion adreslerini ağa tanıt
+        for (Map<String, Object> kisi : depo.kisiler()) {
+            String adres = String.valueOf(kisi.get("adres") == null ? "" : kisi.get("adres"));
+            if (!adres.isEmpty() && ag != null) {
+                ag.kayitliEs(String.valueOf(kisi.get("uid")), String.valueOf(kisi.get("nick")),
+                        String.valueOf(kisi.get("kullanici")),
+                        Kripto.b64c(String.valueOf(kisi.get("pub"))), adres,
+                        (int) Json.alSayi(kisi, "port", 47111));
+            }
+        }
+        // Tor girer girmez başlar (kullanıcı isteği): internetten mesajlaşma hemen hazır
+        torBaslatSessiz();
+        DinleServisi.baslat(ctx);
+        Arama.al(ctx, this);
+        isler.execute(() -> {
+            try {
+                Map<String, Object> g = Guncelleme.kontrol(ctx);
+                if (g != null) olay("guncelleme", g);
+            } catch (Exception ignored) {
+            }
+        });
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", true);
+        m.put("kullanici", k.kullanici);
+        m.put("nick", k.nick);
+        m.put("uid", k.uid);
+        m.put("hesapNo", k.hesapNo);
+        olay("giris", genelDurum());
+        return m;
+    }
+
+    // ---------------- Tor ----------------
+    private void torBaslatSessiz() {
+        if (ag == null) return;
+        depo.ayarYaz("tor_oto", "1");
+        Tor tor = Tor.al(ctx);
+        tor.basla(ag.port());
+        isler.execute(() -> {
+            long bitis = System.currentTimeMillis() + 180000;
+            boolean sonHazir = false;
+            while (System.currentTimeMillis() < bitis) {
+                boolean h = tor.hazir();
+                if (h && !tor.onion().isEmpty()) {
+                    olay("tor", torDurum());
+                    if (ag != null) ag.tumunuDene(); // Tor hazır: eşlere hemen bağlanmayı dene
+                    break;
+                }
+                if (!tor.calisiyor()) break;
+                if (h != sonHazir) {
+                    sonHazir = h;
+                    olay("tor", torDurum());
+                }
+                try {
+                    Thread.sleep(1500);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+            olay("tor", torDurum());
+            yenile();
+        });
+    }
+
+    public Map<String, Object> torBaslat() {
+        if (ag == null) return hata("Ağ hazır değil");
+        Tor tor = Tor.al(ctx);
+        tor.basla(ag.port());
+        depo.ayarYaz("tor_oto", "1");
+        isler.execute(() -> {
+            for (int i = 0; i < 120; i++) {
+                if (tor.hazir()) break;
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+            olay("tor", torDurum());
+            yenile();
+        });
+        Map<String, Object> m = basarili("Tor başlatılıyor…");
+        m.put("tor", torDurum());
+        return m;
+    }
+
+    public Map<String, Object> torDurdur() {
+        Tor.al(ctx).durdur();
+        depo.ayarYaz("tor_oto", "0");
+        olay("tor", torDurum());
+        return basarili("Tor durduruldu");
+    }
+
+    public Map<String, Object> torDurum() {
+        Map<String, Object> m = Tor.al(ctx).durum();
+        m.put("adres", torAdresi());
+        return m;
+    }
+
+    public String torAdresi() {
+        Tor tor = Tor.al(ctx);
+        if (!tor.hazir() || tor.onion().isEmpty() || ag == null) return "";
+        return tor.onion() + ":" + ag.port();
+    }
+
+    // ---------------- kilit ----------------
+    public void kilitlen() {
+        acik = false;
+        Depo.kasaAyarla(null);
+        try {
+            if (Arama.var()) Arama.al(ctx, this).bitir("kilitlendi");
+        } catch (Exception ignored) {
+        }
+        try {
+            Tor.al(ctx).durdur();
+        } catch (Exception ignored) {
+        }
+        if (ag != null) {
+            ag.dur();
+            ag = null;
+        }
+        DinleServisi.durdur(ctx);
+        olay("kilit", null);
+    }
+
+    public Map<String, Object> hesabiSil(String onayNo) {
+        Map<String, Object> h = depo.hesapOku();
+        if (h == null) return hata("Hesap yok");
+        String kayitli = String.valueOf(h.get("kullanici"));
+        String girilen = onayNo == null ? "" : onayNo.replaceAll("[^0-9]", "");
+        if (!kayitli.equals(girilen)) {
+            return hata("Onay için 11 haneli hesap numaranı doğru yazmalısın");
+        }
+        kilitlen();
+        depo.hesabiSil();
+        Kasa.sil(ctx);
+        File[] dosyalar = medyaDir().listFiles();
+        if (dosyalar != null) for (File f : dosyalar) f.delete();
+        File[] tor = new File(ctx.getFilesDir(), "tor").listFiles();
+        if (tor != null) {
+            for (File f : tor) silRec(f);
+        }
+        olay("kilit", null);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", true);
+        return m;
+    }
+
+    private static void silRec(File f) {
+        if (f.isDirectory()) {
+            File[] cs = f.listFiles();
+            if (cs != null) for (File c : cs) silRec(c);
+        }
+        f.delete();
+    }
+
+    // ---------------- genel durum ----------------
+    public Map<String, Object> genelDurum() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("acik", acik);
+        if (kimlik != null) {
+            m.put("kullanici", kimlik.kullanici);
+            m.put("nick", kimlik.nick);
+            m.put("uid", kimlik.uid);
+            m.put("hesapNo", kimlik.hesapNo);
+            m.put("davet", davetKodu());
+        }
+        m.put("ag", ag != null ? ag.durum() : new LinkedHashMap<>());
+        m.put("tor", torDurum());
+        m.put("boyut", depo.boyut());
+        m.put("surum", surumAdi());
+        return m;
+    }
+
+    public String surumAdi() {
+        try {
+            return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    public int surumKodu() {
+        try {
+            return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    // ---------------- davet kodu / kişi ekleme (mesaj isteği) ----------------
+    public String davetKodu() {
+        if (kimlik == null) return "";
+        String onion = "";
+        int port = 0;
+        Tor tor = Tor.al(ctx);
+        if (tor.hazir() && !tor.onion().isEmpty() && ag != null) {
+            onion = tor.onion();
+            port = ag.port();
+        }
+        String veri = "MHR1|" + kimlik.uid + "|" + kimlik.nick + "|" + kimlik.pubB64()
+                + "|" + onion + "|" + port;
+        return Kripto.b64(veri.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Davet kodundan kişiyi ekler ve ona MESAJ İSTEĞİ gönderir (kabul edilince yazışılır). */
+    public Map<String, Object> davetCoz(String kod) {
+        try {
+            String s = new String(Kripto.b64c(kod.trim()), java.nio.charset.StandardCharsets.UTF_8);
+            String[] p = s.split("\\|", -1);
+            if (p.length < 4 || !(p[0].equals("MHR1") || p[0].equals("OBX4") || p[0].equals("OBX3"))) {
+                return hata("Davet kodu tanınmadı");
+            }
+            byte[] pub = Kripto.b64c(p[3]);
+            String uid = Kripto.uid(pub);
+            if (!uid.equals(p[1])) return hata("Davet kodu bozuk (kimlik uyuşmuyor)");
+            if (uid.equals(kimlik.uid)) return hata("Bu kendi davet kodun");
+            String onion = p.length > 4 ? p[4].trim() : "";
+            int port = 0;
+            if (p.length > 5) {
+                try {
+                    port = Integer.parseInt(p[5].trim());
+                } catch (Exception ignored) {
+                }
+            }
+            if (!onion.isEmpty() && !Socks.onionMu(onion)) onion = "";
+            Map<String, Object> var = depo.kisiOku(uid);
+            int onay = var == null ? 0 : (int) Json.alSayi(var, "onay", 0);
+            String nick = p[2];
+            String kullanici = Hesap.hesapNo(pub);
+            depo.kisiKaydet(uid, kullanici, nick, p[3], onion, port, onay, var == null ? "giden" : "");
+            depo.sohbetGaranti(uid, "birey", nick, uid);
+            if (ag != null && !onion.isEmpty()) {
+                ag.kayitliEs(uid, nick, kullanici, pub, onion, port);
+            }
+            if (onay == 0) {
+                // mesaj isteği gönder
+                ag.gonder(uid, Json.nesne("t", "istek", "uid", kimlik.uid, "nick", kimlik.nick,
+                        "kullanici", kimlik.kullanici, "pub", kimlik.pubB64()));
+                yenile();
+                return basarili("Mesaj isteği gönderildi: " + nick + ". Kabul edince yazışabilirsin.");
+            }
+            yenile();
+            return basarili("Kişi zaten ekli: " + nick);
+        } catch (Exception e) {
+            return hata("Davet kodu okunamadı");
+        }
+    }
+
+    public List<Map<String, Object>> istekler() {
+        return depo.istekler();
+    }
+
+    public Map<String, Object> istekKabul(String id) {
+        Map<String, Object> i = depo.istekOku(id);
+        if (i == null) return hata("İstek bulunamadı");
+        String tip = String.valueOf(i.get("tip"));
+        String uid = String.valueOf(i.get("uid"));
+        String nick = String.valueOf(i.get("nick"));
+        if ("grup".equals(tip)) {
+            String gid = id;
+            Map<String, Object> veri = Json.nesneOku(String.valueOf(i.get("veri")));
+            String ad = Json.al(veri, "ad", "Grup");
+            List<String> uyeler = new ArrayList<>();
+            for (Object o : Json.alDizi(veri, "uyeler")) {
+                String u = String.valueOf(o);
+                if (!u.equals(kimlik.uid) && !uyeler.contains(u)) uyeler.add(u);
+            }
+            depo.sohbetGaranti(gid, "grup", ad, birlestir(uyeler));
+            for (Object o : Json.alDizi(veri, "kanallar")) {
+                Map<String, Object> k = o instanceof Map ? castMap(o) : new LinkedHashMap<>();
+                String kid = Json.al(k, "id", "");
+                String kad = Json.al(k, "ad", "");
+                if (!kid.isEmpty()) depo.kanalEkle(kid, gid, kad.isEmpty() ? "genel" : kad);
+            }
+            if (depo.kanallar(gid).isEmpty()) depo.kanalEkle(gid + "_genel", gid, "genel");
+            depo.istekSil(id);
+            // kişi kaydını kabul et
+            depo.kisiOnay(uid, 1, "gelen");
+            Map<String, Object> k = depo.kisiOku(uid);
+            if (k == null) {
+                depo.kisiKaydet(uid, nick, nick, String.valueOf(i.get("pub")), null, 0, 1, "gelen");
+            }
+            if (ag != null) ag.gonder(uid, Json.nesne("t", "grup_davet_kabul", "gid", gid,
+                    "uid", kimlik.uid, "nick", kimlik.nick));
+            yenile();
+            Map<String, Object> m = basarili("Gruba katıldın: " + ad);
+            m.put("gid", gid);
+            return m;
+        }
+        depo.kisiOnay(uid, 1, "gelen");
+        depo.sohbetGaranti(uid, "birey", nick, uid);
+        depo.istekSil(id);
+        if (ag != null) ag.gonder(uid, Json.nesne("t", "istek_kabul", "uid", kimlik.uid));
+        yenile();
+        return basarili("İstek kabul edildi");
+    }
+
+    public Map<String, Object> istekRed(String id) {
+        Map<String, Object> i = depo.istekOku(id);
+        if (i == null) return hata("İstek bulunamadı");
+        String tip = String.valueOf(i.get("tip"));
+        String uid = String.valueOf(i.get("uid"));
+        if ("grup".equals(tip)) {
+            depo.istekSil(id);
+            if (ag != null) ag.gonder(uid, Json.nesne("t", "grup_davet_red", "gid", id));
+        } else {
+            depo.istekSil(id);
+            if (ag != null) ag.gonder(uid, Json.nesne("t", "istek_red", "uid", kimlik.uid));
+            depo.kisiSil(uid);
+        }
+        yenile();
+        return basarili("İstek reddedildi");
+    }
+
+    // ---------------- grup / kanal ----------------
+    private static String birlestir(List<String> l) {
+        return String.join(",", l);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> castMap(Object o) {
+        return (Map<String, Object>) o;
+    }
+
+    public Map<String, Object> grupOlustur(String ad, List<String> uyeler) {
+        if (ad == null || ad.trim().isEmpty()) return hata("Grup adı boş olamaz");
+        String gid = "g_" + UUID.randomUUID().toString().substring(0, 8);
+        List<String> u = new ArrayList<>();
+        if (uyeler != null) for (String x : uyeler) {
+            if (x != null && !x.isEmpty() && !x.equals(kimlik.uid) && !u.contains(x)) u.add(x);
+        }
+        depo.sohbetGaranti(gid, "grup", ad.trim(), birlestir(u));
+        depo.kanalEkle(gid + "_genel", gid, "genel");
+        for (String uid : u) grupDavetGonder(gid, uid);
+        yenile();
+        Map<String, Object> m = basarili("Grup oluşturuldu");
+        m.put("id", gid);
+        return m;
+    }
+
+    private void grupDavetGonder(String gid, String uid) {
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || ag == null) return;
+        List<String> tum = new ArrayList<>();
+        tum.add(kimlik.uid);
+        tum.addAll(uyeListesi(String.valueOf(s.get("uyeler"))));
+        List<Object> kanallar = new ArrayList<>();
+        for (Map<String, Object> k : depo.kanallar(gid)) {
+            kanallar.add(Json.nesne("id", k.get("id"), "ad", k.get("ad")));
+        }
+        ag.gonder(uid, Json.nesne("t", "grup_davet", "gid", gid, "ad", String.valueOf(s.get("ad")),
+                "uyeler", tum, "kanallar", kanallar,
+                "uid", kimlik.uid, "nick", kimlik.nick, "kullanici", kimlik.kullanici,
+                "pub", kimlik.pubB64()));
+        depo.grupDavetEkle(gid, uid);
+    }
+
+    /** Gruba, mesajlaşılan bir kişiyi davet eder (üye ekleme isteği gönderir). */
+    public Map<String, Object> grupUyeDavet(String sohbet, String uid) {
+        Map<String, Object> s = sohbetOku(sohbet);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        Map<String, Object> k = depo.kisiOku(uid);
+        if (k == null) return hata("Kişi bulunamadı");
+        if ((int) Json.alSayi(k, "onay", 0) != 1) {
+            return hata("Kişi mesaj isteğini henüz kabul etmedi");
+        }
+        List<String> u = uyeListesi(String.valueOf(s.get("uyeler")));
+        if (u.contains(uid)) return hata("Bu kişi zaten grupta");
+        grupDavetGonder(sohbet, uid);
+        yenile();
+        return basarili("Grup daveti gönderildi");
+    }
+
+    /** Davet koduyla gruba üye ekleme: kişiyi ekler (istek) ve grup daveti gönderir. */
+    public Map<String, Object> grupDavetKodla(String sohbet, String kod) {
+        Map<String, Object> s = sohbetOku(sohbet);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        Map<String, Object> r = davetCoz(kod);
+        if (!Json.alBool(r, "ok", false)) return r;
+        // hangi uid eklendi? kod içinden çöz
+        try {
+            String t = new String(Kripto.b64c(kod.trim()), java.nio.charset.StandardCharsets.UTF_8);
+            String uid = t.split("\\|", -1)[1];
+            Map<String, Object> k = depo.kisiOku(uid);
+            if (k == null) return hata("Kişi eklenemedi");
+            if ((int) Json.alSayi(k, "onay", 0) == 1) {
+                List<String> u = uyeListesi(String.valueOf(s.get("uyeler")));
+                if (!u.contains(uid)) grupDavetGonder(sohbet, uid);
+                yenile();
+                return basarili("Grup daveti gönderildi");
+            }
+            grupDavetGonder(sohbet, uid);
+            yenile();
+            return basarili("Kişi eklendi; grup daveti gönderildi (önce mesaj isteğini kabul etmeli)");
+        } catch (Exception e) {
+            return hata("Kod okunamadı");
+        }
+    }
+
+    public Map<String, Object> grupUyeler(String sohbet) {
+        Map<String, Object> s = sohbetOku(sohbet);
+        if (s == null) return hata("Sohbet yok");
+        List<String> u = uyeListesi(String.valueOf(s.get("uyeler")));
+        List<String> davetli = depo.grupDavetliler(sohbet);
+        List<Object> liste = new ArrayList<>();
+        Map<String, Object> ben = new LinkedHashMap<>();
+        ben.put("uid", kimlik.uid);
+        ben.put("nick", kimlik.nick);
+        ben.put("ben", true);
+        ben.put("cevrimici", true);
+        ben.put("durum", "sen");
+        liste.add(ben);
+        for (String uid : u) {
+            Map<String, Object> k = depo.kisiOku(uid);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("uid", uid);
+            m.put("nick", k == null ? uid : String.valueOf(k.get("nick")));
+            m.put("ben", false);
+            m.put("cevrimici", ag != null && ag.cevrimici(uid));
+            m.put("durum", "üye");
+            liste.add(m);
+        }
+        for (String uid : davetli) {
+            if (u.contains(uid)) continue;
+            Map<String, Object> k = depo.kisiOku(uid);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("uid", uid);
+            m.put("nick", k == null ? uid : String.valueOf(k.get("nick")));
+            m.put("ben", false);
+            m.put("cevrimici", false);
+            m.put("durum", "davet gönderildi");
+            liste.add(m);
+        }
+        Map<String, Object> m = basarili("");
+        m.put("liste", liste);
+        m.put("sayi", u.size() + 1);
+        m.put("uyeler", u);
+        return m;
+    }
+
+    private void grupUyeleriYayinla(String gid) {
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || ag == null) return;
+        List<String> tum = new ArrayList<>();
+        tum.add(kimlik.uid);
+        tum.addAll(uyeListesi(String.valueOf(s.get("uyeler"))));
+        for (String uid : tum) {
+            if (uid.equals(kimlik.uid)) continue;
+            ag.gonder(uid, Json.nesne("t", "grup_uyeler", "gid", gid, "uyeler", tum));
+        }
+    }
+
+    public Map<String, Object> kanalEkle(String sohbet, String ad) {
+        if (ad == null || ad.trim().isEmpty()) return hata("Kanal adı boş olamaz");
+        String temiz = ad.trim().toLowerCase().replaceAll("[^a-z0-9]+", "-");
+        if (temiz.isEmpty()) return hata("Kanal adı geçersiz");
+        String id = sohbet + "_" + temiz;
+        depo.kanalEkle(id, sohbet, ad.trim());
+        for (String uid : uyeListesi(String.valueOf(sohbetOku(sohbet) == null ? "" : sohbetOku(sohbet).get("uyeler")))) {
+            if (ag != null) ag.gonder(uid, Json.nesne("t", "grup_kanal", "gid", sohbet,
+                    "kid", id, "ad", ad.trim()));
+        }
+        yenile();
+        Map<String, Object> m = basarili("Kanal oluşturuldu: " + ad.trim());
+        m.put("id", id);
+        return m;
+    }
+
+    // ---------------- sohbet / kişi silme ----------------
+    public Map<String, Object> sohbetSil(String sohbet) {
+        depo.sohbetTemizle(sohbet);
+        yenile();
+        return basarili("Sohbet temizlendi");
+    }
+
+    public Map<String, Object> sohbetTamSil(String sohbet) {
+        Map<String, Object> s = sohbetOku(sohbet);
+        boolean grup = s != null && "grup".equals(String.valueOf(s.get("tip")));
+        int medya = 0;
+        for (String kimlik : depo.medyaKimlikleri(sohbet)) {
+            File f = medyaDosya(kimlik);
+            if (f.exists() && f.delete()) medya++;
+        }
+        if (grup) {
+            depo.sohbetTamSil(sohbet);
+        } else {
+            depo.kisiSil(sohbet);
+            if (ag != null) ag.esSil(sohbet);
+        }
+        yenile();
+        String mesaj = grup ? "Grup ve mesajları silindi" : "Kişi ve tüm mesajları silindi";
+        if (medya > 0) mesaj += " (" + medya + " medya)";
+        return basarili(mesaj);
+    }
+
+    public Map<String, Object> kisiSil(String uid) {
+        if (uid == null || uid.isEmpty()) return hata("Kişi belirtilmedi");
+        Map<String, Object> k = depo.kisiOku(uid);
+        String ad = k == null ? uid : String.valueOf(k.get("nick"));
+        depo.kisiSil(uid);
+        if (ag != null) ag.esSil(uid);
+        yenile();
+        return basarili(ad + " silindi");
+    }
+
+    public Map<String, Object> medyaTemizle() {
+        long n = 0;
+        File[] fs = medyaDir().listFiles();
+        if (fs != null) for (File f : fs) {
+            n += f.length();
+            f.delete();
+        }
+        yenile();
+        return basarili(n / 1024 + " KB medya silindi");
+    }
+
+    // ---------------- Ag.Dinleyici ----------------
+    @Override
+    public void mesajGeldi(String uid, String nick, byte[] pub, Map<String, Object> m) {
+        String t = Json.al(m, "t", "");
+        switch (t) {
+            case "arama":
+            case "arama_kabul":
+            case "arama_red":
+            case "arama_bitir":
+            case "kamera":
+                if (Arama.var()) Arama.al(ctx, this).sinyal(uid, nick, m);
+                else olay("arama", m);
+                break;
+            case "istek":
+            case "istek_kabul":
+            case "istek_red":
+            case "grup_davet":
+            case "grup_davet_kabul":
+            case "grup_davet_red":
+            case "grup_uyeler":
+            case "grup_kanal":
+                isler.execute(() -> gelenYonetim(uid, nick, pub, m));
+                break;
+            default:
+                isler.execute(() -> gelenMesaj(uid, nick, m));
+        }
+    }
+
+    private void gelenYonetim(String uid, String nick, byte[] pub, Map<String, Object> m) {
+        String t = Json.al(m, "t", "");
+        switch (t) {
+            case "istek": {
+                Map<String, Object> k = depo.kisiOku(uid);
+                if (k != null && (int) Json.alSayi(k, "onay", 0) == 1) {
+                    if (ag != null) ag.gonder(uid, Json.nesne("t", "istek_kabul", "uid", kimlik.uid));
+                    return;
+                }
+                String pubB64 = Json.al(m, "pub", "");
+                if (pubB64.isEmpty() && pub != null) pubB64 = Kripto.b64(pub);
+                String isim = Json.al(m, "nick", nick == null ? uid : nick);
+                String kul = Json.al(m, "kullanici", isim.toLowerCase());
+                depo.kisiKaydet(uid, kul, isim, pubB64, null, 0, 0, "gelen");
+                depo.istekEkle(uid, "kisi", uid, isim, kul, pubB64, "");
+                olay("istek", isim);
+                Bildirim.goster(ctx, "Mesaj isteği", isim + " seninle mesajlaşmak istiyor");
+                yenile();
+                break;
+            }
+            case "istek_kabul": {
+                depo.kisiOnay(uid, 1, "giden");
+                olay("toast", "İsteğin kabul edildi");
+                yenile();
+                break;
+            }
+            case "istek_red": {
+                Map<String, Object> k = depo.kisiOku(uid);
+                if (k != null && (int) Json.alSayi(k, "onay", 0) == 0) {
+                    depo.kisiSil(uid);
+                    olay("toast", "Mesaj isteğin reddedildi");
+                    yenile();
+                }
+                break;
+            }
+            case "grup_davet": {
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty()) return;
+                String ad = Json.al(m, "ad", "Grup");
+                Map<String, Object> s = sohbetOku(gid);
+                if (s != null) return; // zaten üye
+                String pubB64 = Json.al(m, "pub", "");
+                if (pubB64.isEmpty() && pub != null) pubB64 = Kripto.b64(pub);
+                Map<String, Object> k = depo.kisiOku(uid);
+                if (k == null) {
+                    depo.kisiKaydet(uid, Json.al(m, "kullanici", nick), nick, pubB64, null, 0, 0, "gelen");
+                }
+                Map<String, Object> veri = new LinkedHashMap<>();
+                veri.put("ad", ad);
+                veri.put("uyeler", Json.alDizi(m, "uyeler"));
+                veri.put("kanallar", Json.alDizi(m, "kanallar"));
+                depo.istekEkle(gid, "grup", uid, nick == null ? uid : nick, Json.al(m, "kullanici", ""),
+                        pubB64, Json.yaz(veri));
+                olay("istek", nick + " seni " + ad + " grubuna davet etti");
+                Bildirim.goster(ctx, "Grup daveti", (nick == null ? "" : nick) + ": " + ad);
+                yenile();
+                break;
+            }
+            case "grup_davet_kabul": {
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty()) return;
+                depo.grupDavetSil(gid, uid);
+                Map<String, Object> s = sohbetOku(gid);
+                if (s != null) {
+                    List<String> u = uyeListesi(String.valueOf(s.get("uyeler")));
+                    if (!u.contains(uid)) {
+                        u.add(uid);
+                        depo.sohbetUyeler(gid, birlestir(u));
+                        grupUyeleriYayinla(gid);
+                    }
+                }
+                olay("toast", (nick == null ? "Üye" : nick) + " gruba katıldı");
+                yenile();
+                break;
+            }
+            case "grup_davet_red": {
+                String gid = Json.al(m, "gid", "");
+                depo.grupDavetSil(gid, uid);
+                olay("toast", (nick == null ? "Kişi" : nick) + " grup davetini reddetti");
+                yenile();
+                break;
+            }
+            case "grup_uyeler": {
+                String gid = Json.al(m, "gid", "");
+                Map<String, Object> s = sohbetOku(gid);
+                if (s == null) return;
+                List<String> u = new ArrayList<>();
+                for (Object o : Json.alDizi(m, "uyeler")) {
+                    String x = String.valueOf(o);
+                    if (!x.equals(kimlik.uid) && !u.contains(x)) u.add(x);
+                }
+                depo.sohbetUyeler(gid, birlestir(u));
+                yenile();
+                break;
+            }
+            case "grup_kanal": {
+                String gid = Json.al(m, "gid", "");
+                String kid = Json.al(m, "kid", "");
+                String ad = Json.al(m, "ad", "");
+                if (gid.isEmpty() || kid.isEmpty()) return;
+                if (sohbetOku(gid) == null) return;
+                depo.kanalEkle(kid, gid, ad.isEmpty() ? kid : ad);
+                yenile();
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    @Override
+    public void ikiliGeldi(String uid, Map<String, Object> baslik, byte[] veri) {
+        isler.execute(() -> gelenParca(uid, baslik, veri));
+    }
+
+    @Override
+    public void baglantiDurumu(String uid, boolean bagli) {
+        olay("durum", durumlar());
+    }
+
+    @Override
+    public void gunluk(String satir) {
+        olay("gunluk", satir);
+    }
+
+    private List<Object> durumlar() {
+        List<Object> l = new ArrayList<>();
+        if (ag != null) {
+            for (Ag.Es e : ag.esler()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("uid", e.uid);
+                m.put("nick", e.nick);
+                m.put("cevrimici", ag.cevrimici(e.uid));
+                l.add(m);
+            }
+        }
+        return l;
+    }
+
+    // ---------------- yardımcılar ----------------
+    private Map<String, Object> sohbetOku(String id) {
+        for (Map<String, Object> s : depo.sohbetler()) {
+            if (id.equals(String.valueOf(s.get("id")))) return s;
+        }
+        return null;
+    }
+
+    private static List<String> uyeListesi(String uyeler) {
+        List<String> l = new ArrayList<>();
+        if (uyeler == null || uyeler.isEmpty()) return l;
+        for (String p : uyeler.split(",")) if (!p.trim().isEmpty()) l.add(p.trim());
+        return l;
+    }
+
+    private List<String> hedefler(String sohbet) {
+        List<String> l = new ArrayList<>();
+        Map<String, Object> s = sohbetOku(sohbet);
+        if (s == null) {
+            l.add(sohbet);
+            return l;
+        }
+        if ("birey".equals(String.valueOf(s.get("tip")))) {
+            l.add(sohbet);
+        } else {
+            l.addAll(uyeListesi(String.valueOf(s.get("uyeler"))));
+        }
+        return l;
+    }
+
+    // ---------------- mesaj gönderme ----------------
+    public Map<String, Object> mesajGonder(String sohbet, String kanal, String metin) {
+        if (!acik) return hata("Oturum kapalı");
+        if (metin == null || metin.trim().isEmpty()) return hata("Boş mesaj");
+        metin = metin.trim();
+        if (metin.length() > 8000) return hata("Mesaj çok uzun (en fazla 8000 karakter)");
+        Map<String, Object> s = sohbetOku(sohbet);
+        if (s == null) return hata("Sohbet bulunamadı");
+        boolean grup = "grup".equals(String.valueOf(s.get("tip")));
+        if (!grup) {
+            Map<String, Object> k = depo.kisiOku(sohbet);
+            if (k == null || (int) Json.alSayi(k, "onay", 0) != 1) {
+                return hata("Mesaj isteği kabul edilmeden yazamazsın");
+            }
+        }
+        String id = UUID.randomUUID().toString();
+        long ts = System.currentTimeMillis();
+        Map<String, Object> kayit = new LinkedHashMap<>();
+        kayit.put("id", id);
+        kayit.put("sohbet", sohbet);
+        kayit.put("kanal", kanal == null ? "" : kanal);
+        kayit.put("yon", "giden");
+        kayit.put("tur", "metin");
+        kayit.put("govde", metin);
+        kayit.put("ts", ts);
+        kayit.put("durum", "bekliyor");
+        kayit.put("gonderen", kimlik.uid);
+        kayit.put("ek", kimlik.nick);
+        depo.mesajYaz(kayit);
+        Map<String, Object> govde = new LinkedHashMap<>();
+        govde.put("t", "msg");
+        govde.put("id", id);
+        govde.put("kanal", kanal == null ? "" : kanal);
+        govde.put("govde", metin);
+        govde.put("ts", ts);
+        govde.put("gonderen", kimlik.uid);
+        govde.put("nick", kimlik.nick);
+        if (grup) {
+            govde.put("grup", String.valueOf(s.get("ad")));
+            govde.put("gid", sohbet);
+        }
+        boolean hepsi = true;
+        for (String h : hedefler(sohbet)) {
+            if (ag == null || !ag.gonder(h, govde)) hepsi = false;
+        }
+        if (hepsi) {
+            depo.mesajDurum(id, "gonderildi");
+            kayit.put("durum", "gonderildi");
+        }
+        olay("mesaj", kayit);
+        yenile();
+        Map<String, Object> m = basarili("");
+        m.put("id", id);
+        m.put("durum", kayit.get("durum"));
+        return m;
+    }
+
+    public void yaziyorBildir(String sohbet, String kanal, boolean yaziyor) {
+        if (ag == null) return;
+        Map<String, Object> s = sohbetOku(sohbet);
+        boolean grup = s != null && "grup".equals(String.valueOf(s.get("tip")));
+        for (String h : hedefler(sohbet)) {
+            ag.gonder(h, Json.nesne("t", "yaziyor", "kanal", kanal == null ? "" : kanal,
+                    "on", yaziyor, "gonderen", kimlik.uid, "gid", grup ? sohbet : ""));
+        }
+    }
+
+    public Map<String, Object> okundu(String sohbet, String kanal) {
+        depo.tumunuOkundu(sohbet, kanal);
+        if (ag != null) {
+            for (String h : hedefler(sohbet)) {
+                ag.gonder(h, Json.nesne("t", "okundu", "sohbet", sohbet, "kanal",
+                        kanal == null ? "" : kanal, "gonderen", kimlik.uid));
+            }
+        }
+        yenile();
+        return basarili("");
+    }
+
+    // ---------------- gelen mesajlar ----------------
+    private void gelenMesaj(String uid, String nick, Map<String, Object> m) {
+        String t = Json.al(m, "t", "");
+        String sohbet = sohbetBul(uid, nick, m);
+        if (sohbet == null) return;
+
+        if ("yaziyor".equals(t)) {
+            olay("yaziyor", Json.nesne("sohbet", sohbet, "kanal", Json.al(m, "kanal", ""),
+                    "on", Json.alBool(m, "on", false), "nick", nick));
+            return;
+        }
+        if ("ack".equals(t)) {
+            String id = Json.al(m, "id", "");
+            if (!id.isEmpty()) {
+                depo.mesajDurum(id, "teslim");
+                olay("mesajDurum", Json.nesne("id", id, "durum", "teslim"));
+            }
+            return;
+        }
+        if ("okundu".equals(t)) {
+            depo.tumunuOkundu(sohbet, "");
+            olay("okunduHepsi", Json.nesne("sohbet", sohbet));
+            return;
+        }
+        if ("dosya_bas".equals(t)) {
+            String dosyaId = Json.al(m, "dosya", "");
+            kanalGaranti(sohbet, Json.al(m, "kanal", ""));
+            GelenDosya g = new GelenDosya();
+            g.id = dosyaId;
+            g.sohbet = sohbet;
+            g.kanal = Json.al(m, "kanal", "");
+            g.ad = Json.al(m, "ad", "dosya");
+            g.boy = Json.alSayi(m, "boy", 0);
+            g.mime = Json.al(m, "mime", "application/octet-stream");
+            g.msgId = Json.al(m, "msg", dosyaId);
+            g.gonderen = uid;
+            g.gonderenNick = nick;
+            g.dosya = new File(medyaDir(), dosyaId + ".indiriliyor");
+            gelenDosyalar.put(dosyaId, g);
+            return;
+        }
+        if ("dosya_son".equals(t)) {
+            String dosyaId = Json.al(m, "dosya", "");
+            GelenDosya g = gelenDosyalar.remove(dosyaId);
+            if (g == null) return;
+            File hedef = medyaDosya(dosyaId);
+            if (g.dosya.renameTo(hedef)) {
+                Map<String, Object> kayit = new LinkedHashMap<>();
+                kayit.put("id", g.msgId);
+                kayit.put("sohbet", g.sohbet);
+                kayit.put("kanal", g.kanal);
+                kayit.put("yon", "gelen");
+                kayit.put("tur", medyaTuru(g.mime));
+                kayit.put("govde", Json.al(m, "govde", ""));
+                kayit.put("dosya", dosyaId);
+                kayit.put("ad", g.ad);
+                kayit.put("boy", hedef.length());
+                kayit.put("mime", g.mime);
+                kayit.put("ts", Json.alSayi(m, "ts", System.currentTimeMillis()));
+                kayit.put("durum", "okunmadi");
+                kayit.put("gonderen", uid);
+                kayit.put("ek", g.gonderenNick);
+                depo.mesajYaz(kayit);
+                olay("mesaj", kayit);
+                Bildirim.goster(ctx, g.gonderenNick, medyaTuru(g.mime).equals("resim") ? "Fotoğraf" : "Dosya: " + g.ad);
+                yenile();
+            }
+            return;
+        }
+        if ("msg".equals(t)) {
+            String id = Json.al(m, "id", "");
+            if (id.isEmpty()) return;
+            Map<String, Object> s = sohbetOku(sohbet);
+            boolean grup = s != null && "grup".equals(String.valueOf(s.get("tip")));
+            if (!grup) {
+                Map<String, Object> k = depo.kisiOku(sohbet);
+                if (k == null || (int) Json.alSayi(k, "onay", 0) != 1) return; // istek kabul edilmeden mesaj yok
+            }
+            String kanalId = Json.al(m, "kanal", "");
+            kanalGaranti(sohbet, kanalId);
+            Map<String, Object> kayit = new LinkedHashMap<>();
+            kayit.put("id", id);
+            kayit.put("sohbet", sohbet);
+            kayit.put("kanal", kanalId);
+            kayit.put("yon", "gelen");
+            kayit.put("tur", "metin");
+            kayit.put("govde", Json.al(m, "govde", ""));
+            kayit.put("ts", Json.alSayi(m, "ts", System.currentTimeMillis()));
+            kayit.put("durum", "okunmadi");
+            kayit.put("gonderen", uid);
+            kayit.put("ek", nick);
+            depo.mesajYaz(kayit);
+            if (ag != null) ag.gonder(uid, Json.nesne("t", "ack", "id", id));
+            olay("mesaj", kayit);
+            String govde = Json.al(m, "govde", "");
+            Bildirim.goster(ctx, nick, govde.length() > 90 ? govde.substring(0, 90) : govde);
+            yenile();
+        }
+    }
+
+    private String sohbetBul(String uid, String nick, Map<String, Object> m) {
+        String gid = Json.al(m, "gid", "");
+        if (!gid.isEmpty()) {
+            if (sohbetOku(gid) == null) return null;
+            return gid;
+        }
+        Map<String, Object> s = sohbetOku(uid);
+        if (s == null) {
+            Map<String, Object> k = depo.kisiOku(uid);
+            if (k == null) return null; // tanımadığımızdan gelen mesaj
+            depo.sohbetGaranti(uid, "birey", String.valueOf(k.get("nick")), uid);
+        }
+        return uid;
+    }
+
+    private void kanalGaranti(String sohbet, String kanalId) {
+        if (kanalId == null || kanalId.isEmpty()) return;
+        for (Map<String, Object> k : depo.kanallar(sohbet)) {
+            if (kanalId.equals(String.valueOf(k.get("id")))) return;
+        }
+        String ad = kanalId;
+        int i = kanalId.lastIndexOf('_');
+        if (i >= 0 && i + 1 < kanalId.length()) ad = kanalId.substring(i + 1);
+        depo.kanalEkle(kanalId, sohbet, ad);
+    }
+
+    private void gelenParca(String uid, Map<String, Object> baslik, byte[] veri) {
+        String dosyaId = Json.al(baslik, "dosya", "");
+        GelenDosya g = gelenDosyalar.get(dosyaId);
+        if (g == null) return;
+        try (FileOutputStream fos = new FileOutputStream(g.dosya, true)) {
+            fos.write(veri);
+        } catch (Exception e) {
+            gelenDosyalar.remove(dosyaId);
+            return;
+        }
+        g.yazilan += veri.length;
+        if (g.boy > 0) {
+            olay("ilerleme", Json.nesne("dosya", dosyaId, "yuzde",
+                    (int) (g.yazilan * 100 / g.boy), "yon", "gelen"));
+        }
+    }
+
+    private static final class GelenDosya {
+        String id, sohbet, kanal, ad, mime, msgId, gonderen, gonderenNick;
+        long boy;
+        long yazilan;
+        File dosya;
+    }
+
+    static String medyaTuru(String mime) {
+        if (mime == null) return "dosya";
+        if (mime.startsWith("image/")) return "resim";
+        if (mime.startsWith("video/")) return "video";
+        if (mime.startsWith("audio/")) return "ses";
+        return "dosya";
+    }
+
+    // ---------------- dosya gönderme ----------------
+    public Map<String, Object> dosyaGonder(String sohbet, String kanal, Uri uri) {
+        if (!acik) return hata("Oturum kapalı");
+        Map<String, Object> s0 = sohbetOku(sohbet);
+        if (s0 == null) return hata("Sohbet bulunamadı");
+        if (!"grup".equals(String.valueOf(s0.get("tip")))) {
+            Map<String, Object> k = depo.kisiOku(sohbet);
+            if (k == null || (int) Json.alSayi(k, "onay", 0) != 1) {
+                return hata("Mesaj isteği kabul edilmeden dosya gönderilemez");
+            }
+        }
+        String ad = "dosya";
+        String mime = "application/octet-stream";
+        long boy = 0;
+        try {
+            android.database.Cursor c = ctx.getContentResolver().query(uri, null, null, null, null);
+            if (c != null) {
+                if (c.moveToFirst()) {
+                    int iAd = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    int iBoy = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                    if (iAd >= 0) ad = c.getString(iAd);
+                    if (iBoy >= 0) boy = c.getLong(iBoy);
+                }
+                c.close();
+            }
+            String m = ctx.getContentResolver().getType(uri);
+            if (m != null) mime = m;
+        } catch (Exception ignored) {
+        }
+        String dosyaId = UUID.randomUUID().toString().replace("-", "");
+        File hedef = medyaDosya(dosyaId);
+        try (InputStream in = ctx.getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(hedef)) {
+            if (in == null) return hata("Dosya açılamadı");
+            byte[] b = new byte[64 * 1024];
+            int r;
+            while ((r = in.read(b)) > 0) out.write(b, 0, r);
+        } catch (Exception e) {
+            return hata("Dosya kopyalanamadı: " + e.getMessage());
+        }
+        boy = hedef.length();
+        if (boy > 200L * 1024 * 1024) {
+            hedef.delete();
+            return hata("Dosya 200 MB'tan büyük");
+        }
+        String msgId = UUID.randomUUID().toString();
+        long ts = System.currentTimeMillis();
+        Map<String, Object> kayit = new LinkedHashMap<>();
+        kayit.put("id", msgId);
+        kayit.put("sohbet", sohbet);
+        kayit.put("kanal", kanal == null ? "" : kanal);
+        kayit.put("yon", "giden");
+        kayit.put("tur", medyaTuru(mime));
+        kayit.put("govde", "");
+        kayit.put("dosya", dosyaId);
+        kayit.put("ad", ad);
+        kayit.put("boy", boy);
+        kayit.put("mime", mime);
+        kayit.put("ts", ts);
+        kayit.put("durum", "gonderiliyor");
+        kayit.put("gonderen", kimlik.uid);
+        kayit.put("ek", kimlik.nick);
+        depo.mesajYaz(kayit);
+        olay("mesaj", kayit);
+        yenile();
+        final String fad = ad;
+        final String fmime = mime;
+        final long fboy = boy;
+        isler.execute(() -> dosyayiGonder(sohbet, kanal, dosyaId, msgId, fad, fboy, fmime, ts));
+        Map<String, Object> m = basarili("");
+        m.put("id", msgId);
+        return m;
+    }
+
+    private void dosyayiGonder(String sohbet, String kanal, String dosyaId, String msgId,
+                               String ad, long boy, String mime, long ts) {
+        List<String> hd = hedefler(sohbet);
+        File f = medyaDosya(dosyaId);
+        int parcaBoy = 48 * 1024;
+        int toplamParca = (int) Math.max(1, (boy + parcaBoy - 1) / parcaBoy);
+        boolean hataVar = false;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            for (String h : hd) {
+                Map<String, Object> bas = Json.nesne("t", "dosya_bas", "dosya", dosyaId, "msg", msgId,
+                        "ad", ad, "boy", boy, "mime", mime, "kanal", kanal == null ? "" : kanal,
+                        "ts", ts, "gonderen", kimlik.uid, "nick", kimlik.nick, "tur", medyaTuru(mime));
+                Map<String, Object> s = sohbetOku(sohbet);
+                if (s != null && "grup".equals(String.valueOf(s.get("tip")))) {
+                    bas.put("gid", sohbet);
+                    bas.put("grup", String.valueOf(s.get("ad")));
+                }
+                if (ag == null || !ag.gonder(h, bas)) {
+                    hataVar = true;
+                    continue;
+                }
+                fis.getChannel().position(0);
+                byte[] tampon = new byte[parcaBoy];
+                int okunan;
+                int i = 0;
+                boolean koptu = false;
+                while ((okunan = fis.read(tampon)) > 0) {
+                    byte[] parca = new byte[okunan];
+                    System.arraycopy(tampon, 0, parca, 0, okunan);
+                    if (ag == null || !ag.gonderIkili(h, Json.nesne("t", "parca", "dosya", dosyaId,
+                            "i", i), parca)) {
+                        koptu = true;
+                        break;
+                    }
+                    i++;
+                    if (boy > 0) olay("ilerleme", Json.nesne("dosya", dosyaId,
+                            "yuzde", (int) (Math.min(boy, (long) i * parcaBoy) * 100 / boy), "yon", "giden"));
+                }
+                if (koptu) {
+                    hataVar = true;
+                    continue;
+                }
+                ag.gonder(h, Json.nesne("t", "dosya_son", "dosya", dosyaId, "parca", toplamParca,
+                        "ts", ts, "gonderen", kimlik.uid));
+            }
+        } catch (Exception e) {
+            hataVar = true;
+            olay("hata", "Dosya gönderilemedi: " + e.getMessage());
+        }
+        depo.mesajDurum(msgId, hataVar ? "bekliyor" : "teslim");
+        olay("mesajDurum", Json.nesne("id", msgId, "durum", hataVar ? "bekliyor" : "teslim"));
+        yenile();
+    }
+
+    // ---------------- arama ----------------
+    public Map<String, Object> aramaBaslat(String sohbet) {
+        return aramaBaslat(sohbet, false);
+    }
+
+    public Map<String, Object> goruntuluArama(String sohbet) {
+        return aramaBaslat(sohbet, true);
+    }
+
+    private Map<String, Object> aramaBaslat(String sohbet, boolean video) {
+        if (!acik) return hata("Oturum kapalı");
+        if (sohbet == null || sohbet.isEmpty()) return hata("Sohbet yok");
+        Map<String, Object> s = sohbetOku(sohbet);
+        if (s == null || !"birey".equals(String.valueOf(s.get("tip")))) {
+            return hata("Arama yalnız birebir sohbetlerde");
+        }
+        Map<String, Object> k = depo.kisiOku(sohbet);
+        if (k == null || (int) Json.alSayi(k, "onay", 0) != 1) {
+            return hata("Mesaj isteği kabul edilmeden arama yapılamaz");
+        }
+        return Arama.al(ctx, this).baslat(sohbet, video);
+    }
+
+    /** Eski arayüz uyumu: artık kişi eklemek için davet kodu gerekir. */
+    public Map<String, Object> kisiEkle(String uid) {
+        return hata("Kişi eklemek için davet kodu kullan");
+    }
+
+    // ---------------- güncelleme ----------------
+    public Map<String, Object> guncellemeKontrol() {
+        return Guncelleme.kontrol(ctx);
+    }
+
+    public Map<String, Object> guncellemeIndir(String url) {
+        return Guncelleme.indir(ctx, this, url);
+    }
+
+    public Map<String, Object> guncellemeKur() {
+        return Guncelleme.kur(ctx);
+    }
+
+    public Map<String, Object> guncellemeAc(String url) {
+        return Guncelleme.ac(ctx, url);
+    }
+
+    // ---------------- ortak sonuçlar ----------------
+    public static Map<String, Object> hata(String s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", false);
+        m.put("hata", s);
+        return m;
+    }
+
+    public static Map<String, Object> basarili(String mesaj) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", true);
+        if (mesaj != null && !mesaj.isEmpty()) m.put("mesaj", mesaj);
+        return m;
+    }
+}

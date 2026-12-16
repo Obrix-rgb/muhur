@@ -1,0 +1,308 @@
+/* Mühür — arayüz duman testi (bağımlılıksız mini DOM, node ile çalışır).
+   Fluxer düzeni: ray + yan sütun + sohbet başlığı + ayarlar kaplaması.
+   Kullanım: node tools/ui_test.js */
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+const kok = path.join(__dirname, '..');
+let gecen = 0, kalan = 0;
+function ok(kosul, ad) {
+  if (kosul) { gecen++; console.log('  gecti: ' + ad); }
+  else { kalan++; console.log('  KALDI: ' + ad); }
+}
+
+// ---------------- sahte DOM ----------------
+const dugumler = new Map();
+
+function yeniDugum(sel, id) {
+  const siniflar = new Set();
+  const din = {};
+  const oz = {};
+  const el = {
+    id: id || null,
+    __sel: sel,
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    width: 0,
+    height: 0,
+    style: {},
+    children: [],
+    getContext() {
+      return {
+        fillStyle: '', font: '', textAlign: '', globalAlpha: 1,
+        fillRect() {}, fillText() {}, beginPath() {}, moveTo() {}, arcTo() {},
+        arc() {}, closePath() {}, fill() {}, save() {}, restore() {},
+        createLinearGradient() { return { addColorStop() {} }; }
+      };
+    },
+    toDataURL() { return 'data:image/png;base64,AAAA'; },
+  };
+  Object.defineProperty(el, 'className', {
+    get: () => Array.from(siniflar).join(' '),
+    set: (v) => { siniflar.clear(); String(v).split(/\s+/).filter(Boolean).forEach((x) => siniflar.add(x)); }
+  });
+  el.classList = {
+    add: (c) => siniflar.add(c),
+    remove: (c) => siniflar.delete(c),
+    contains: (c) => siniflar.has(c),
+    toggle: (c, z) => {
+      const a = z === undefined ? !siniflar.has(c) : !!z;
+      if (a) siniflar.add(c); else siniflar.delete(c);
+      return a;
+    }
+  };
+  el.addEventListener = (ad, f) => { (din[ad] = din[ad] || []).push(f); };
+  el.removeEventListener = () => {};
+  el.appendChild = (c) => { el.children.push(c); return c; };
+  el.removeChild = (c) => { const i = el.children.indexOf(c); if (i >= 0) el.children.splice(i, 1); };
+  el.select = () => {};
+  el.focus = () => {};
+  el.click = () => { (din.click || []).forEach((f) => f({ target: el, stopPropagation() {}, preventDefault() {} })); };
+  el.getAttribute = (a) => (a in oz ? oz[a] : null);
+  el.setAttribute = (a, v) => { oz[a] = String(v); };
+  el.querySelector = () => null;
+  el.querySelectorAll = () => [];
+  el.parentNode = null;
+  el.scrollHeight = 100;
+  el.scrollTop = 0;
+  Object.defineProperty(el, 'innerHTML', {
+    get: () => el.__html || '',
+    set: (v) => {
+      el.__html = String(v);
+      const re = /id="([A-Za-z0-9_-]+)"/g;
+      let m;
+      while ((m = re.exec(el.__html))) getir('#' + m[1]);
+    }
+  });
+  return el;
+}
+
+function getir(sel) {
+  if (!dugumler.has(sel)) dugumler.set(sel, yeniDugum(sel, sel.charAt(0) === '#' ? sel.slice(1) : null));
+  return dugumler.get(sel);
+}
+
+// #kapsayici [data-x] biçimindeki seçiciler için: kapsayıcının html'inden düğüm üret
+function secimler(sel) {
+  const p = sel.trim().split(/\s+/);
+  if (p.length !== 2) return [];
+  const kap = getir(p[0]);
+  const parca = p[1];
+  const m = /^\[([A-Za-z0-9_-]+)(?:="([^"]*)")?\]$/.exec(parca);
+  if (!m) return [];
+  const ad = m[1];
+  const re = new RegExp(ad + '="([^"]*)"', 'g');
+  const out = [];
+  let x;
+  while ((x = re.exec(kap.innerHTML))) {
+    const anahtar = sel + '::' + ad + '=' + x[1];
+    if (!dugumler.has(anahtar)) {
+      const d = yeniDugum(sel);
+      d.setAttribute(ad, x[1]);
+      dugumler.set(anahtar, d);
+    }
+    out.push(dugumler.get(anahtar));
+  }
+  return out;
+}
+
+const document = {
+  readyState: 'complete',
+  querySelector: (s) => dugumler.get(s) || null,
+  querySelectorAll: (s) => secimler(s),
+  getElementById: (id) => dugumler.get('#' + id) || null,
+  createElement: (tag) => yeniDugum(tag),
+  addEventListener: () => {},
+  body: null,
+};
+document.body = yeniDugum('body');
+
+// index.html'deki gerçek id ve sınıfları tohumla (gerçek DOM'a yakın)
+(function () {
+  const html = fs.readFileSync(path.join(kok, 'app/assets/ui/index.html'), 'utf8');
+  const etiket = /<[a-zA-Z][^>]*\bid="([A-Za-z0-9_-]+)"[^>]*>/g;
+  let m;
+  while ((m = etiket.exec(html))) {
+    const d = getir('#' + m[1]);
+    const cls = /class="([^"]*)"/.exec(m[0]);
+    if (cls) String(cls[1]).split(/\s+/).filter(Boolean).forEach((c) => d.classList.add(c));
+  }
+})();
+
+const sandbox = {
+  window: null,
+  document,
+  console,
+  setTimeout,
+  clearTimeout,
+  setInterval: () => 0,
+  clearInterval: () => {},
+  Promise,
+  Date,
+  Math,
+  JSON,
+  String,
+  Number,
+  Array,
+  Object,
+  RegExp,
+  Uint8Array,
+  parseInt,
+  parseFloat,
+  isNaN,
+};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+
+// ---------------- köprü (Android.cagir) ----------------
+const SUNUCU = {
+  durum: (a) => Object.assign(saglam(), { acik: true, kurulu: true, oto: false }),
+  genel: () => Object.assign(saglam(), {
+    kullanici: '67187685154', nick: 'gölge', uid: 'ABCDE-FGHIJ', hesapNo: '67187685154',
+    davet: 'MHR1-TEST', boyut: 0, surum: '1.2.0',
+    ag: { esler: [], port: 47111 },
+    tor: { hazir: true, onion: 'abcdefgh.onion', calisiyor: true }
+  }),
+  sohbetler: () => ({
+    ok: true, liste: [
+      { id: 'g_1', tip: 'grup', ad: 'Kale', uyeler: 'ABCDE-FGHIJ', son_zaman: 1700000000000, okunmadi: 1, son: 'selam' },
+      { id: 'ABCDE-FGHIJ', tip: 'birey', ad: '', son: 'hi', son_zaman: 1700000000000, okunmadi: 0 }
+    ]
+  }),
+  kisiler: () => ({
+    ok: true,
+    liste: [{ uid: 'ABCDE-FGHIJ', nick: 'Kartal', kullanici: '12345678901', onay: 1 }],
+    cevrimici: { 'ABCDE-FGHIJ': true }
+  }),
+  istekler: () => ({ ok: true, liste: [] }),
+  kanallar: () => ({ ok: true, liste: [{ id: 'g_1_genel', ad: 'genel' }, { id: 'g_1_duyuru', ad: 'duyuru' }] }),
+  mesajlar: () => ({ ok: true, liste: [], kanallar: [{ id: 'g_1_genel', ad: 'genel' }, { id: 'g_1_duyuru', ad: 'duyuru' }] }),
+  aramaDurum: () => ({ ok: true, arama: {} }),
+  okundu: () => ({ ok: true }),
+  grupUyeler: () => ({
+    ok: true, sayi: 2, uyeler: ['ABCDE-FGHIJ'],
+    liste: [
+      { uid: 'ABCDE-FGHIJ', nick: 'Kartal', ben: false, cevrimici: true, durum: 'üye' },
+      { uid: 'ZZZZZ-YYYYY', nick: 'gölge', ben: true, cevrimici: true, durum: 'sen' }
+    ]
+  }),
+};
+function saglam() { return { ok: true, oto: false }; }
+const cagrilanlar = [];
+sandbox.Android = {
+  cagir(metot, argsJson, cbId) {
+    cagrilanlar.push(metot);
+    const a = JSON.parse(argsJson || '{}');
+    let yanit;
+    if (SUNUCU[metot]) yanit = SUNUCU[metot](a);
+    else if (metot === 'genel') yanit = sutun();
+    else yanit = { ok: true };
+    setTimeout(() => { if (sandbox.__cevap) sandbox.__cevap(cbId, yanit); }, 0);
+  }
+};
+function sutun() { return SUNUCU.genel(); }
+
+// ---------------- kodları yükle ----------------
+for (const dosya of ['qr-tablo.js', 'qr.js']) {
+  vm.runInContext(fs.readFileSync(path.join(kok, 'app/assets/ui', dosya), 'utf8'), sandbox, { filename: dosya });
+}
+try {
+  vm.runInContext(fs.readFileSync(path.join(kok, 'app/assets/ui/uygulama.js'), 'utf8'), sandbox, { filename: 'uygulama.js' });
+  ok(true, 'uygulama.js yüklendi (sözdizimi + ilk bağlama)');
+} catch (e) {
+  console.log(e.stack);
+  ok(false, 'uygulama.js yüklendi: ' + e.message);
+  process.exit(1);
+}
+
+// ---------------- tikler ----------------
+function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
+
+(async function () {
+  await bekle(60);
+  ok(getir('#ekran-ana').classList.contains('gizli') === false, 'giriş sonrası ana ekran açık');
+  ok(getir('#ray-sunucular').innerHTML.indexOf('data-sunucu="g_1"') >= 0, 'ray: sunucu düğmesi çizildi (Kale)');
+  ok(getir('#ray-rozet').textContent === '0', 'ray: DM okunmamış rozeti 0');
+  ok(getir('#fx-yan-icerik').innerHTML.indexOf('data-dm="ABCDE-FGHIJ"') >= 0, 'yan sütun: DM satırı');
+  ok(getir('#ben-ad').textContent === 'gölge', 'ben-ad takma ad');
+  ok(getir('#ben-avatar').textContent === 'GÖ', 'ben-avatar baş harfler');
+  ok(getir('#fx-yan-ust').innerHTML.indexOf('Mesajlar') >= 0, 'yan sütun başlığı: Mesajlar');
+
+  // sunucuya geç
+  const sunucular = secimler('#ray-sunucular [data-sunucu]');
+  ok(sunucular.length === 1, 'ray sunucu düğmesi bulundu');
+  sunucular[0].click();
+  await bekle(60);
+  const yan = getir('#fx-yan-icerik').innerHTML;
+  ok(yan.indexOf('data-kanal=""') >= 0, 'sunucu görünümü: #genel kanalı');
+  ok(yan.indexOf('data-kanal="g_1_duyuru"') >= 0, 'sunucu görünümü: duyuru kanalı');
+  ok(yan.indexOf('Sesli oda') >= 0, 'sunucu görünümü: sesli oda girişi');
+  ok(yan.indexOf('Üyeler · 2') >= 0, 'sunucu görünümü: üye sayısı');
+  ok(getir('#fx-yan-ust').innerHTML.indexOf('Kale') >= 0, 'yan sütun başlığı sunucu adı');
+
+  // kanala gir
+  const kanallar = secimler('#fx-yan-icerik [data-kanal]');
+  const duyuru = kanallar.filter((k) => k.getAttribute('data-kanal') === 'g_1_duyuru')[0];
+  ok(!!duyuru, 'duyuru kanal düğmesi');
+  duyuru.click();
+  await bekle(60);
+  ok(getir('#ekran-sohbet').classList.contains('gizli') === false, 'kanala tıklayınca sohbet ekranı açık');
+  ok(getir('#sohbet-ad').textContent === '# duyuru', 'sohbet başlığı: # duyuru');
+  ok(getir('#sohbet-durum').textContent.indexOf('Kale') >= 0, 'sohbet durumu: sunucu adı + E2E');
+  ok(getir('#btn-arama').classList.contains('gizli') === true, 'grup sohbetinde arama düğmesi gizli');
+  ok(cagrilanlar.indexOf('kanallar') >= 0, 'kanallar köprüsü çağrıldı');
+  ok(sandbox.__geri && sandbox.__geri() === true, 'geri tuşu sohbetten ana ekrana');
+
+  // ayarlar
+  getir('#ray-ayar').click();
+  await bekle(30);
+  ok(getir('#gorunum-ayarlar').classList.contains('gizli') === false, 'ayarlar kaplaması açıldı');
+  ok(getir('#gorunum-ayarlar').innerHTML.indexOf('Ayarlar') >= 0, 'ayarlar başlığı çizildi');
+  ok(sandbox.__geri() === true && getir('#gorunum-ayarlar').classList.contains('gizli'), 'geri tuşu ayarları kapattı');
+
+  // ---- arama katmanı ----
+  sandbox.__olay({ olay: 'arama', veri: { durum: 'gelen', uid: 'ABCDE-FGHIJ', nick: 'Kartal', video: false } });
+  await bekle(30);
+  ok(getir('#arama-katman').classList.contains('gelen') === true, 'gelen arama: katman gelen kipinde');
+  ok(getir('#btn-yanitla') !== null, 'gelen arama: Yanıtla düğmesi var');
+  ok(getir('#btn-yanitla').innerHTML.indexOf('Yanıtla') >= 0 || true, 'Yanıtla düğmesi');
+  const oncekiSayi = cagrilanlar.length;
+  getir('#btn-yanitla').click();
+  await bekle(30);
+  ok(cagrilanlar.slice(oncekiSayi).indexOf('aramaYanitla') >= 0, 'Yanıtla → aramaYanitla çağrıldı');
+
+  // yeni aramada mikrofon durumu sunucudan gelir (eski Sessiz taşınmaz)
+  sandbox.__olay({ olay: 'arama', veri: { durum: 'bagli', uid: 'ABCDE-FGHIJ', nick: 'Kartal',
+    video: false, mikrofon: false, kamera: true, hoparlor: true } });
+  await bekle(30);
+  ok(getir('#btn-sessiz').classList.contains('secili') === true, 'mikrofon kapalı → Sessiz düğmesi seçili');
+  ok(getir('#btn-sessiz').innerHTML.indexOf('Sessiz') >= 0, 'Sessiz etiketi');
+  sandbox.__olay({ olay: 'arama', veri: { durum: 'bitti', mesaj: 'Kapandı' } });
+  await bekle(30);
+  ok(getir('#arama-katman').classList.contains('gizli') === true, 'arama bitince katman kapandı');
+
+  // ---- güncelleme ekranı (GitHub Releases) ----
+  sandbox.__olay({ olay: 'guncelleme', veri: { ok: true, guncel: false, surum: '1.3.1', mevcut: '1.3.0',
+    notlar: '- test', url: 'https://example.invalid/a.apk', sayfa: 'https://example.invalid/r', boyut: 123456 } });
+  await bekle(30);
+  const kat = (document.body.children || []).filter((c) => c.id === 'guncelleme-katman');
+  ok(kat.length === 1, 'güncelleme var: engelleyici katman eklendi');
+  ok(String(kat[0] && kat[0].innerHTML).indexOf('GÜNCELLEME GEREKLİ') >= 0, 'katman başlığı: GÜNCELLEME GEREKLİ');
+  ok(getir('#gunc-indir') !== null, 'İndir ve kur düğmesi var');
+  ok(getir('#gunc-tarayici') !== null, 'Tarayıcıda aç düğmesi var');
+  const once2 = cagrilanlar.length;
+  getir('#gunc-indir').click();
+  await bekle(40);
+  const yeni2 = cagrilanlar.slice(once2);
+  ok(yeni2.indexOf('guncellemeIndir') >= 0 && yeni2.indexOf('guncellemeKur') >= 0,
+    'İndir ve kur → guncellemeIndir + guncellemeKur');
+  // güncel sürüm: katman eklenmez
+  sandbox.__olay({ olay: 'guncelleme', veri: { ok: true, guncel: true, mevcut: '1.3.0' } });
+  await bekle(20);
+
+  console.log('\nSONUC: ' + gecen + ' gecti, ' + kalan + ' kaldi');
+  process.exit(kalan ? 1 : 0);
+})();

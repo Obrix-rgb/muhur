@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0D0C15">
+<title>Mühür</title>
+<link rel="stylesheet" href="ui/stil.css">
+</head>
+<body>
+<div id="kok">
+
+  <!-- ============ GİRİŞ / YENİ HESAP ============ -->
+  <section id="ekran-giris" class="ekran">
+    <div class="giris-uzay">
+      <div class="marka">
+        <div class="marka-simge">
+          <svg viewBox="0 0 64 64" width="72" height="72" aria-hidden="true">
+            <defs>
+              <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#6C5CF0"/><stop offset="1" stop-color="#2B2578"/>
+              </linearGradient>
+              <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#F2B84B"/><stop offset="1" stop-color="#C98A2B"/>
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#g1)"/>
+            <circle cx="32" cy="32" r="17" fill="url(#g2)"/>
+            <circle cx="32" cy="32" r="14.5" fill="none" stroke="#C98A2B" stroke-width="2.2"/>
+            <circle cx="32" cy="29" r="4.6" fill="#17122E"/>
+            <path d="M29.6 31.5 L34.4 31.5 L35.6 40 L28.4 40 Z" fill="#17122E"/>
+          </svg>
+        </div>
+        <h1>Mühür</h1>
+        <p class="alt">Sunucusuz · uçtan uca şifreli · hesap anahtarıyla</p>
+      </div>
+
+      <div class="kart">
+        <div class="sekme-cubugu" id="giris-sekme">
+          <button class="aktif" data-sekme="yeni">Yeni hesap</button>
+          <button data-sekme="mevcut">Giriş yap</button>
+        </div>
+
+        <div id="alan-yeni">
+          <label>Takma ad</label>
+          <input id="y-nick" type="text" placeholder="ör. gölge" maxlength="32">
+          <div class="bilgi" style="font-size:12px;color:var(--solgun);margin-top:10px;line-height:1.5">
+            Hesap anında bu cihazda doğar: sunucu, e-posta, telefon yok.
+            Bundan sonra seni tanıtan <b>takma adın</b> ve sana özel
+            <b>hesap anahtarın</b> olur; anahtar yalnızca bu hesabı açar.
+          </div>
+          <button class="birincil" id="btn-kayit">Hesap oluştur</button>
+        </div>
+
+        <div id="alan-mevcut" class="gizli">
+          <label>Hesap anahtarı</label>
+          <input id="m-anahtar" type="text" autocapitalize="characters" autocorrect="off"
+                 spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-… (10 grup)" maxlength="64">
+          <label>Takma ad <span style="font-weight:400">(bu cihazda ilk girişse)</span></label>
+          <input id="m-nick" type="text" placeholder="ör. gölge" maxlength="32">
+          <button class="birincil" id="btn-giris">Giriş yap</button>
+          <div class="bilgi" id="m-ipucu" style="font-size:12px;color:var(--solgun);margin-top:10px;line-height:1.5">
+            Anahtar 50 karakterdir: 5'li 10 grup, A-Z ve 2-7. Aynı anahtar aynı hesabı her cihazda açar.
+          </div>
+        </div>
+
+        <div id="giris-hata" class="hata gizli"></div>
+      </div>
+
+      <p class="dipnot">
+        <b>Hesap anahtarını kaybedersen hesabın sonsuza dek kaybolur</b> — kurtarma yok,
+        sıfırlama yok, sunucu yok. Kimse (biz dahil) anahtarını göremez; her şey bu cihazda şifreli kalır.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ ANA EKRAN · sunucu rayı + sütun (Fluxer düzeni) ============ -->
+  <section id="ekran-ana" class="ekran gizli">
+    <div class="fx">
+      <nav class="fx-ray" aria-label="Sunucular">
+        <button class="ray-btn" id="ray-dm" title="Doğrudan mesajlar">
+          <span aria-hidden="true">✉</span>
+          <span class="ray-rozet gizli" id="ray-rozet">0</span>
+        </button>
+        <div class="ray-ayrac"></div>
+        <div class="ray-liste" id="ray-sunucular"></div>
+        <button class="ray-btn ray-ekle" id="ray-sunucu-ekle" title="Sunucu oluştur">＋</button>
+        <div class="ray-alt">
+          <button class="ray-btn" id="ray-kisiler" title="Kişiler">👥</button>
+          <button class="ray-btn" id="ray-davet" title="Kişi ekle (davet kodu / QR)">📨</button>
+        </div>
+      </nav>
+      <aside class="fx-yan">
+        <header class="fx-yan-ust" id="fx-yan-ust"></header>
+        <div class="fx-yan-icerik" id="fx-yan-icerik"></div>
+        <footer class="fx-ben">
+          <div class="avatar kucuk" id="ben-avatar">·</div>
+          <div class="fx-ben-bilgi">
+            <div class="fx-ben-ad" id="ben-ad">—</div>
+            <div class="fx-ben-durum" id="ben-durum">bağlanıyor…</div>
+          </div>
+          <button class="ray-btn kucuk" id="btn-ust-menu" title="Menü">⋮</button>
+          <button class="ray-btn kucuk" id="ray-ayar" title="Ayarlar">⚙</button>
+        </footer>
+      </aside>
+    </div>
+    <div id="gorunum-ayarlar" class="ayar-kaplama gizli"></div>
+  </section>
+
+  <!-- ============ SOHBET ============ -->
+  <section id="ekran-sohbet" class="ekran gizli">
+    <header class="ust">
+      <button class="ikon-btn" id="btn-geri" aria-label="Geri">←</button>
+      <div class="avatar kucuk" id="sohbet-avatar">?</div>
+      <div class="ust-orta">
+        <div class="ad" id="sohbet-ad">—</div>
+        <div class="durum" id="sohbet-durum"></div>
+      </div>
+      <button class="ikon-btn" id="btn-video" title="Görüntülü arama">📹</button>
+      <button class="ikon-btn" id="btn-arama" title="Sesli arama">📞</button>
+      <button class="ikon-btn" id="btn-sohbet-menu" title="Sohbet menüsü">⋮</button>
+    </header>
+    <div id="kanal-seridi" class="kanal-seridi gizli"></div>
+    <div id="mesaj-alani" class="mesajlar"></div>
+    <div id="yaziyor" class="yaziyor gizli"></div>
+    <footer class="giris-cubugu">
+      <button class="ikon-btn buyuk" id="btn-ekle" title="Dosya ekle">＋</button>
+      <textarea id="metin" rows="1" placeholder="Mesaj yaz…" maxlength="4000"></textarea>
+      <button class="gonder" id="btn-gonder" title="Gönder">➤</button>
+    </footer>
+  </section>
+
+  <!-- ============ ARAMA ============ -->
+  <div id="arama-katman" class="arama-katman gizli">
+    <div class="arama-icerik">
+      <div class="arama-avatar" id="arama-avatar">·</div>
+      <div class="arama-ad" id="arama-ad">—</div>
+      <div class="arama-durum" id="arama-durum">bağlanıyor…</div>
+      <div class="arama-not" id="arama-not">Uçtan uca şifreli · eşten eşe</div>
+      <div class="arama-dugmeler">
+        <button class="yuvarlak" id="btn-sessiz">🔇<span>Sessiz</span></button>
+        <button class="yuvarlak" id="btn-hoparlor">🔊<span>Hoparlör</span></button>
+        <button class="yuvarlak" id="btn-kamera">📹<span>Kamera</span></button>
+        <button class="yuvarlak kirmizi" id="btn-kapat">✕<span>Kapat</span></button>
+      </div>
+      <div class="arama-cevap">
+        <button class="yuvarlak kirmizi buyuk" id="btn-reddet">✕<span>Reddet</span></button>
+        <button class="yuvarlak yesil buyuk" id="btn-yanitla">✓<span>Yanıtla</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ KATMAN / PANEL ============ -->
+  <div id="katman" class="katman gizli">
+    <div class="panel" id="panel"></div>
+  </div>
+
+  <div id="toast" class="toast gizli"></div>
+</div>
+<script src="ui/qr-tablo.js"></script>
+<script src="ui/qr.js"></script>
+<script src="ui/uygulama.js"></script>
+</body>
+</html>

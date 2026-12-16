@@ -1,0 +1,296 @@
+package dev.obrix.muhur;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+
+import java.lang.ref.WeakReference;
+import java.util.Map;
+
+public final class MainActivity extends Activity implements Kopru.Yuva {
+    private static WeakReference<MainActivity> acik = new WeakReference<>(null);
+    private static String bekleyenSohbet;
+    private static String bekleyenKanal;
+
+    private WebView web;
+    private FrameLayout kok;
+    private ImageView videoGorunum;
+    private FrameLayout.LayoutParams videoParams;
+    private YerelSunucu sunucu;
+    private Kopru kopru;
+    private final Handler ana = new Handler(Looper.getMainLooper());
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        acik = new WeakReference<>(this);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        getWindow().setStatusBarColor(0xFF0D0C15);
+        getWindow().setNavigationBarColor(0xFF0D0C15);
+        Bildirim.kanallar(this);
+        Izinler.bildirimIste(this, 11);
+
+        Cekirdek cek = Cekirdek.al(this);
+        kopru = new Kopru(cek, this);
+        cek.kopruAyarla(kopru);
+
+        web = new WebView(this);
+        web.setBackgroundColor(0xFF0D0C15);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        s.setTextZoom(100);
+        web.addJavascriptInterface(kopru, "Android");
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage m) {
+                return true;
+            }
+        });
+
+        kok = new FrameLayout(this);
+        kok.setBackgroundColor(0xFF0D0C15);
+        kok.addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        videoGorunum = new ImageView(this);
+        videoGorunum.setBackgroundColor(0xFF000000);
+        videoGorunum.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        videoGorunum.setVisibility(View.GONE);
+        videoGorunum.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                videoGorunum.setVisibility(View.GONE);
+            }
+        });
+        videoParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0);
+        kok.addView(videoGorunum, videoParams);
+        setContentView(kok);
+        Goruntu.bagla(this, videoGorunum);
+        web.post(new Runnable() {
+            @Override
+            public void run() {
+                videoYenidenBoyutla();
+            }
+        });
+
+        sunucu = new YerelSunucu(this);
+        try {
+            sunucu.basla();
+            web.loadUrl(sunucu.url());
+        } catch (Exception e) {
+            web.loadData("<h3 style='color:#fff;font-family:sans-serif'>Arayüz yüklenemedi: "
+                    + e.getMessage() + "</h3>", "text/html", "utf-8");
+        }
+    }
+
+    @Override
+    public void jsCalistir(final String kod) {
+        ana.post(new Runnable() {
+            @Override
+            public void run() {
+                if (web == null) return;
+                try {
+                    web.evaluateJavascript(kod, null);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void videoYenidenBoyutla() {
+        if (videoParams == null) return;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        videoParams.height = Math.max(240, (int) (h * 0.52f));
+        videoGorunum.setLayoutParams(videoParams);
+    }
+
+    public static void izinIsteMikrofon() {
+        final MainActivity a = acik.get();
+        if (a != null) a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Izinler.mikrofonIste(a, 12);
+            }
+        });
+    }
+
+    /** QR okuma: kamera önizlemesini açar; yakalanan metin "qr" olayıyla gelir. */
+    public static Map<String, Object> qrBaslat() {
+        final MainActivity a = acik.get();
+        if (a == null) return Cekirdek.hata("Uygulama açık değil");
+        if (!Izinler.kameraVar(a)) {
+            izinIsteKamera();
+            return Cekirdek.hata("Kamera izni gerekiyor");
+        }
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                a.qrAc();
+            }
+        });
+        return Cekirdek.basarili("QR okuyucu açıldı");
+    }
+
+    private void qrAc() {
+        if (kok == null) return;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        Qr.basla(this, kok, h, new Qr.Dinleyici() {
+            @Override
+            public void bulundu(String metin) {
+                if (kopru != null) kopru.olay("qr", metin);
+            }
+
+            @Override
+            public void hata(String mesaj) {
+                if (kopru != null) kopru.olay("qrHata", mesaj);
+            }
+        });
+    }
+
+    public static Map<String, Object> qrDurdur() {
+        Qr.durdur();
+        return Cekirdek.basarili("");
+    }
+
+    public static void izinIsteKamera() {
+        final MainActivity a = acik.get();
+        if (a != null) a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Izinler.kameraIste(a, 13);
+            }
+        });
+    }
+
+    public static void izinIsteArama(final boolean video) {
+        final MainActivity a = acik.get();
+        if (a != null) a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Izinler.aramaIzinleri(a, video, 12);
+            }
+        });
+    }
+
+    public static void dosyaSeciciBaslat(final String sohbet, final String kanal) {
+        final MainActivity a = acik.get();
+        if (a == null) return;
+        bekleyenSohbet = sohbet;
+        bekleyenKanal = kanal;
+        a.ana.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
+                    a.startActivityForResult(i, 41);
+                } catch (Exception e) {
+                    if (a.kopru != null) a.kopru.olay("hata", "Dosya seçici açılamadı");
+                }
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int istek, int sonuc, Intent veri) {
+        super.onActivityResult(istek, sonuc, veri);
+        if (istek == 41 && sonuc == RESULT_OK && veri != null && veri.getData() != null) {
+            final Uri uri = veri.getData();
+            final String sohbet = bekleyenSohbet;
+            final String kanal = bekleyenKanal;
+            final Cekirdek cek = Cekirdek.al(this);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    Map<String, Object> m = cek.dosyaGonder(sohbet, kanal, uri);
+                    if (!Json.alBool(m, "ok", false) && kopru != null) {
+                        kopru.olay("hata", Json.al(m, "hata", "Dosya eklenemedi"));
+                    }
+                }
+            }).start();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int kod, String[] izinler, int[] sonuc) {
+        super.onRequestPermissionsResult(kod, izinler, sonuc);
+        if (kod == 12) {
+            boolean mikrofon = Izinler.mikrofonVar(this);
+            boolean kamera = Izinler.kameraVar(this);
+            if (kopru != null) {
+                kopru.olay("izin", (mikrofon ? "mikrofon-verildi" : "mikrofon-yok")
+                        + "|" + (kamera ? "kamera-verildi" : "kamera-yok"));
+            }
+        } else if (kod == 13) {
+            if (kopru != null) {
+                kopru.olay("izin", Izinler.kameraVar(this) ? "qr-kamera-verildi" : "qr-kamera-yok");
+            }
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration yeni) {
+        super.onConfigurationChanged(yeni);
+        videoYenidenBoyutla();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && intent.hasExtra("arama") && kopru != null) {
+            kopru.olay("aramaEkran", null);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web == null) {
+            super.onBackPressed();
+            return;
+        }
+        web.evaluateJavascript("window.__geri?window.__geri():false",
+                new android.webkit.ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String deger) {
+                        if (!"true".equals(deger)) moveTaskToBack(true);
+                    }
+                });
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            if (sunucu != null) sunucu.dur();
+        } catch (Exception ignored) {
+        }
+        try {
+            Cekirdek.varsa().kopruAyarla(null);
+        } catch (Exception ignored) {
+        }
+        if (web != null) {
+            web.removeJavascriptInterface("Android");
+            web.loadUrl("about:blank");
+            web.destroy();
+        }
+        super.onDestroy();
+    }
+}

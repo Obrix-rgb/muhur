@@ -1,0 +1,2025 @@
+/* Mühür — arayüz mantığı (çerçevesiz, bağımlılıksız) */
+(function () {
+  'use strict';
+
+  var $ = function (s) { return document.querySelector(s); };
+  var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+
+  // ------------------------------------------------------------------ köprü
+  var cbSayac = 0;
+  var bekleyenCbs = {};
+  var Android = window.Android;
+
+  function cagir(metot, args) {
+    return new Promise(function (coz, reddet) {
+      var id = 'c' + (++cbSayac);
+      bekleyenCbs[id] = coz;
+      try {
+        Android.cagir(metot, JSON.stringify(args || {}), id);
+      } catch (e) {
+        delete bekleyenCbs[id];
+        reddet(e);
+      }
+      setTimeout(function () {
+        if (bekleyenCbs[id]) { delete bekleyenCbs[id]; coz({ ok: false, hata: 'zaman aşımı' }); }
+      }, 45000);
+    });
+  }
+  window.__cevap = function (id, sonuc) {
+    var f = bekleyenCbs[id];
+    delete bekleyenCbs[id];
+    if (f) f(sonuc || { ok: false, hata: 'boş yanıt' });
+  };
+
+  // ------------------------------------------------------------------ durum
+  var S = {
+    hazir: false,
+    kullanici: '', nick: '', uid: '', davet: '', boyut: 0,
+    sohbetler: [], kisiler: [], esler: [], cevrimici: {}, kanalOnbellek: {},
+    sohbet: null, kanal: '', mesajlar: [], kanallar: [],
+    istekler: [], tor: {}, agPort: 47111, guncelleme: null,
+    arama: { durum: 'yok' }, mikrofonKapali: false, kameraAcik: true, hoparlor: true,
+    sonYazma: 0,
+    yuzdeler: {}
+  };
+
+  // ------------------------------------------------------------------ yardımcı
+  function kacis(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function saat(ts) {
+    var d = new Date(Number(ts) || Date.now());
+    return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+  function tarihEtiketi(ts) {
+    var d = new Date(Number(ts) || Date.now());
+    var bugun = new Date();
+    var fark = Math.floor((new Date(bugun.getFullYear(), bugun.getMonth(), bugun.getDate()) -
+      new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+    if (fark === 0) return 'bugün';
+    if (fark === 1) return 'dün';
+    return d.getDate() + '.' + (d.getMonth() + 1) + '.' + d.getFullYear();
+  }
+  function bas(ad) {
+    ad = String(ad || '?').trim();
+    if (!ad) return '?';
+    var p = ad.split(/\s+/);
+    if (p.length > 1) return (p[0][0] + p[1][0]).toUpperCase();
+    return ad.slice(0, 2).toUpperCase();
+  }
+  function renk(tohum) {
+    var h = 0, s = String(tohum || 'x');
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return 'linear-gradient(135deg, hsl(' + h + ',62%,58%), hsl(' + ((h + 46) % 360) + ',68%,46%))';
+  }
+  function boyutYazi(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+  function medyaUrl(id) {
+    var yol = location.pathname;
+    if (yol.slice(-1) === '/') yol = yol.slice(0, -1);
+    return yol + '/m/' + encodeURIComponent(id);
+  }
+  var toastZaman = 0;
+  function toast(metin, sure) {
+    var t = $('#toast');
+    t.textContent = metin;
+    t.classList.remove('gizli');
+    clearTimeout(toastZaman);
+    toastZaman = setTimeout(function () { t.classList.add('gizli'); }, sure || 2400);
+  }
+
+  // ------------------------------------------------------------------ QR / davet kartı
+  function qrMatris(metin) {
+    if (!metin || !window.QR) return null;
+    try { return window.QR.uret(metin, 'M'); } catch (e) { return null; }
+  }
+
+  function yuvarlakDikdortgen(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  /** QR'ı canvasa çizer (beyaz zemin + 4 modül sessiz alan). */
+  function qrCanvasCiz(el, metin, px) {
+    if (typeof el === 'string') el = document.getElementById(el);
+    if (!el) return false;
+    var q = qrMatris(metin);
+    if (!q) return false;
+    px = px || 720;
+    el.width = px;
+    el.height = px;
+    var ctx = el.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, px, px);
+    var mod = Math.floor(px / (q.boyut + 8));
+    var ic = mod * (q.boyut + 8);
+    var bas = Math.floor((px - ic) / 2);
+    ctx.fillStyle = '#0D0C15';
+    for (var r = 0; r < q.boyut; r++) {
+      for (var c = 0; c < q.boyut; c++) {
+        if (!q.moduller[r * q.boyut + c]) continue;
+        ctx.fillRect(bas + (c + 4) * mod, bas + (r + 4) * mod, mod, mod);
+      }
+    }
+    return true;
+  }
+
+  function kirp(s, n) {
+    s = String(s == null ? '' : s);
+    return s.length > n ? s.slice(0, n - 1) + '…' : s;
+  }
+
+  /** Paylaşılabilir davet kartı (PNG data URL). */
+  function davetKartiUret() {
+    var q = qrMatris(S.davet);
+    if (!q) return null;
+    var W = 1080, H = 1600;
+    var c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    var ctx = c.getContext('2d');
+    if (!ctx) return null;
+    var g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, '#221A52');
+    g.addColorStop(0.55, '#141227');
+    g.addColorStop(1, '#0B0A14');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.globalAlpha = 0.07;
+    ctx.fillStyle = '#7C6BF7';
+    ctx.beginPath(); ctx.arc(W - 60, 40, 340, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#F2B84B';
+    ctx.beginPath(); ctx.arc(30, H - 60, 300, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#F2B84B';
+    ctx.font = '800 92px "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('MÜHÜR', W / 2, 170);
+    ctx.fillStyle = '#9694B0';
+    ctx.font = '600 33px "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Sunucusuz · uçtan uca şifreli', W / 2, 226);
+    var levha = 820, lx = (W - levha) / 2, ly = 286;
+    yuvarlakDikdortgen(ctx, lx, ly, levha, levha, 46);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    var toplam = q.boyut + 8;
+    var mod = Math.floor((levha - 84) / toplam);
+    var ic = mod * toplam;
+    var ox = Math.round(lx + (levha - ic) / 2), oy = Math.round(ly + (levha - ic) / 2);
+    ctx.fillStyle = '#0D0C15';
+    for (var r = 0; r < q.boyut; r++) {
+      for (var k = 0; k < q.boyut; k++) {
+        if (!q.moduller[r * q.boyut + k]) continue;
+        var px = ox + (k + 4) * mod, py = oy + (r + 4) * mod;
+        var pw = ox + (k + 5) * mod - px, ph = oy + (r + 5) * mod - py;
+        ctx.fillRect(px, py, pw, ph);
+      }
+    }
+    ctx.fillStyle = '#ECEBF5';
+    ctx.font = '800 74px "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(kirp(S.nick || '—', 18), W / 2, ly + levha + 100);
+    ctx.fillStyle = '#9694B0';
+    ctx.font = '600 40px ui-monospace, Menlo, monospace';
+    ctx.fillText('Hesap No  ' + (S.hesapNo || S.kullanici || ''), W / 2, ly + levha + 172);
+    ctx.fillStyle = '#A9A7C4';
+    ctx.font = '600 33px "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Uygulamada “Kişi ekle → QR okut” ile tara', W / 2, H - 150);
+    ctx.fillStyle = '#6E6C86';
+    ctx.font = '500 29px "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Bu kodu yalnız güvendiğin kişiyle paylaş', W / 2, H - 98);
+    try { return c.toDataURL('image/png'); } catch (e) { return null; }
+  }
+
+  function kartPaylas() {
+    var url = null;
+    try { url = davetKartiUret(); } catch (e) { url = null; }
+    if (!url) return toast('Davet kodu hazır değil');
+    toast('Kart hazırlanıyor…');
+    cagir('kartPaylas', { a: url }).then(function (r) {
+      if (!r.ok) toast(r.hata || 'Paylaşılamadı');
+    });
+  }
+
+  function kartKaydet() {
+    var url = null;
+    try { url = davetKartiUret(); } catch (e) { url = null; }
+    if (!url) return toast('Davet kodu hazır değil');
+    cagir('kartKaydet', { a: url }).then(function (r) {
+      toast(r.mesaj || (r.ok ? 'Galeriye kaydedildi' : 'Kaydedilemedi'));
+    });
+  }
+
+  function qrPaneli() {
+    if (!S.davet) return toast('Davet kodu hazır değil (Tor başlarken oluşur)');
+    panel('<h3>Davet QR kodum</h3>' +
+      '<div class="qr-kutu buyuk"><canvas id="qr-buyuk"></canvas></div>' +
+      '<div class="dikey-satir"><span>Takma ad</span><span class="deger">' + kacis(S.nick) + '</span></div>' +
+      '<div class="dikey-satir"><span>Hesap numarası</span><span class="deger">' + kacis(S.hesapNo || S.kullanici) + '</span></div>' +
+      '<div class="ipucu">Karşı taraf <b>Kişi ekle → QR okut</b> ile bu kodu tarar; ya da ' +
+      '<b>Ayarlar → Davet kodu</b> kutusuna yapıştırır.</div>' +
+      '<div class="dugme-satir"><button class="mini" id="p-qr-kapat">Kapat</button>' +
+      '<button class="birincil" id="p-kart-paylas">Kartı paylaş</button></div>' +
+      '<div class="dugme-satir"><button class="mini" id="p-kart-kaydet">Galeriye kaydet</button>' +
+      '<button class="mini" id="p-kod-kopyala">Kodu kopyala</button></div>');
+    qrCanvasCiz('qr-buyuk', S.davet, 900);
+    $('#p-qr-kapat').addEventListener('click', panelKapat);
+    $('#p-kart-paylas').addEventListener('click', kartPaylas);
+    $('#p-kart-kaydet').addEventListener('click', kartKaydet);
+    $('#p-kod-kopyala').addEventListener('click', function () { kopyala(S.davet); });
+  }
+
+  // --- QR okuma (kamera) ---
+  var qrBekliyor = false;
+  function qrSeritKapat() {
+    var s = document.getElementById('qr-serit');
+    if (s && s.parentNode) s.parentNode.removeChild(s);
+    qrBekliyor = false;
+  }
+  function qrSeritGoster() {
+    if (document.getElementById('qr-serit')) return;
+    var s = document.createElement('div');
+    s.id = 'qr-serit';
+    s.className = 'qr-serit';
+    s.innerHTML = '<div class="metin"><b>QR kodu</b> kameraya tut — kart otomatik okunur.</div>' +
+      '<button class="mini" id="qr-vazgec">Vazgeç</button>';
+    (document.getElementById('kok') || document.body).appendChild(s);
+    document.getElementById('qr-vazgec').addEventListener('click', function () {
+      cagir('qrDurdur');
+      qrSeritKapat();
+    });
+  }
+  function qrOkut() {
+    panelKapat();
+    cagir('qrBaslat').then(function (r) {
+      if (!r.ok) {
+        // Kamera izni istenmiş olabilir: "qr-kamera-verildi" olayında yeniden dener.
+        qrBekliyor = /izin/i.test(r.hata || '');
+        if (!qrBekliyor) toast(r.hata || 'QR okuyucu açılamadı');
+        return;
+      }
+      qrBekliyor = false;
+      qrSeritGoster();
+    });
+  }
+
+  function ekranGoster(ad) {
+    ['giris', 'ana', 'sohbet'].forEach(function (e) {
+      var d = document.getElementById('ekran-' + e);
+      if (d) d.classList.toggle('gizli', e !== ad);
+    });
+  }
+
+  function panel(html) {
+    $('#panel').innerHTML = html;
+    $('#katman').classList.remove('gizli');
+  }
+  function panelKapat() {
+    $('#katman').classList.add('gizli');
+    $('#panel').innerHTML = '';
+  }
+  $('#katman').addEventListener('click', function (ev) {
+    if (ev.target.id === 'katman') panelKapat();
+  });
+
+  // ------------------------------------------------------------------ giriş
+  var girisSekme = 'yeni';
+  $$('#giris-sekme button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      girisSekme = b.getAttribute('data-sekme');
+      $$('#giris-sekme button').forEach(function (x) { x.classList.toggle('aktif', x === b); });
+      $('#alan-yeni').classList.toggle('gizli', girisSekme !== 'yeni');
+      $('#alan-mevcut').classList.toggle('gizli', girisSekme !== 'mevcut');
+      $('#giris-hata').classList.add('gizli');
+    });
+  });
+  function girisHata(metin) {
+    var e = $('#giris-hata');
+    e.textContent = metin;
+    e.classList.remove('gizli');
+  }
+
+  function anahtarTemizle(k) {
+    return String(k || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  }
+  function anahtarBicim(k) {
+    var s = anahtarTemizle(k);
+    if (s.length !== 50) return 'Hesap anahtarı 50 karakter olmalı (şu an ' + s.length + ').';
+    return '';
+  }
+  function anahtarGosterim(k) {
+    var s = anahtarTemizle(k), p = [];
+    for (var i = 0; i < s.length; i += 5) p.push(s.slice(i, i + 5));
+    return p.join('-');
+  }
+
+  $('#btn-kayit').addEventListener('click', function () {
+    var n = $('#y-nick').value.trim();
+    if (!n) return girisHata('Takma adını yaz.');
+    var btn = this;
+    btn.disabled = true;
+    cagir('kayit', { a: n }).then(function (r) {
+      btn.disabled = false;
+      if (!r.ok) return girisHata(r.hata || 'Hesap oluşturulamadı');
+      S.anahtar = r.anahtar || '';
+      S.hesapNo = r.hesapNo || '';
+      yeniHesapPaneli(S.anahtar, S.hesapNo, function () { girisSonrasi(r); });
+    });
+  });
+
+  /** Yeni hesap: anahtar bir kez gösterilir, kaydetmeden devam edilmez. */
+  function yeniHesapPaneli(anahtar, hesapNo, devam) {
+    var kod = anahtarGosterim(anahtar);
+    panel('<h3>Hesabın hazır</h3>' +
+      '<div class="ipucu">Bu <b>hesap anahtarın</b>. Sadece bu anahtar bu hesabı açar; ' +
+      'başka bir hesabı açamaz. Başka bir cihazda giriş yapmak ya da hesabını kurtarmak için ' +
+      'tek yol: bu anahtarı yazmak.<br><br><b>Not al, güvenli bir yere kaydet. ' +
+      'Kaybedersen hesabını kimse kurtaramaz.</b></div>' +
+      '<label>Hesap numaran (11 hane)</label>' +
+      '<div class="kod" id="p-hesapno">' + kacis(hesapNo || '—') + '</div>' +
+      '<label>Hesap anahtarın</label>' +
+      '<div class="kod" id="p-anahtar">' + kacis(kod) + '</div>' +
+      '<div class="dugme-satir"><button class="mini" id="p-kopyala-anahtar">Anahtarı kopyala</button>' +
+      '<button class="mini" id="p-kopyala-no">Numarayı kopyala</button></div>' +
+      '<div class="dugme-satir"><button class="birincil" id="p-devam">Kaydettim, devam et</button></div>');
+    $('#p-kopyala-anahtar').addEventListener('click', function () { kopyala(kod); });
+    $('#p-kopyala-no').addEventListener('click', function () { kopyala(hesapNo || ''); });
+    $('#p-devam').addEventListener('click', function () { panelKapat(); devam(); });
+  }
+
+  $('#btn-giris').addEventListener('click', function () {
+    var k = $('#m-anahtar').value.trim();
+    var n = $('#m-nick').value.trim();
+    var hata = anahtarBicim(k);
+    if (hata) return girisHata(hata);
+    var btn = this;
+    btn.disabled = true;
+    cagir('giris', { a: anahtarTemizle(k), b: n }).then(function (r) {
+      btn.disabled = false;
+      if (!r.ok) return girisHata(r.hata || 'Giriş yapılamadı');
+      girisSonrasi(r);
+    });
+  });
+
+  function girisSonrasi(r) {
+    S.kullanici = r.kullanici || '';
+    S.nick = r.nick || S.kullanici;
+    S.uid = r.uid || '';
+    S.hesapNo = r.hesapNo || S.hesapNo || '';
+    S.anahtar = r.anahtar || S.anahtar || '';
+    ekranGoster('ana');
+    yukleAna();
+    guncellemeDene();
+  }
+
+  var guncZaman = 0;
+  function guncellemeDene(sessiz) {
+    var simdi = Date.now();
+    if (sessiz && simdi - guncZaman < 60000) return;
+    guncZaman = simdi;
+    cagir('guncellemeKontrol').then(function (r) {
+      if (!r) return;
+      S.guncelleme = r;
+      if (r.ok && r.guncel === false) guncellemeEkrani(r);
+      else if (!sessiz && ayarlarAcikMi()) ayarlariCiz();
+    }).catch(function () {});
+  }
+  // 30 dakikada bir sessiz denetim: yeni sürüm çıkınca ekran kendiliğinden kilitlenir
+  setInterval(function () {
+    if (S.hazir && !document.getElementById('guncelleme-katman')) guncellemeDene(true);
+  }, 30 * 60 * 1000);
+
+  // ------------------------------------------------------------------ ana ekran · Fluxer düzeni
+  // gorunum: 'dm' (doğrudan mesajlar sütunu) ya da açık sunucu (grup) kimliği
+  var gorunum = 'dm';
+
+  function ayarlarAcikMi() {
+    var d = document.getElementById('gorunum-ayarlar');
+    return !!(d && !d.classList.contains('gizli'));
+  }
+  function ayarlariAc() {
+    document.getElementById('gorunum-ayarlar').classList.remove('gizli');
+    ayarlariCiz();
+  }
+  function ayarlariKapat() {
+    document.getElementById('gorunum-ayarlar').classList.add('gizli');
+  }
+
+  function grupBul(id) {
+    return S.sohbetler.filter(function (x) { return x.id === id && x.tip === 'grup'; })[0] || null;
+  }
+  function grupUyeSayisi(s) {
+    return String((s && s.uyeler) || '').split(',').filter(Boolean).length + 1;
+  }
+
+  function yukleAna() {
+    return Promise.all([
+      cagir('genel'),
+      cagir('sohbetler'),
+      cagir('kisiler'),
+      cagir('istekler')
+    ]).then(function (r) {
+      var g = r[0] || {};
+      S.kullanici = g.kullanici || S.kullanici;
+      S.nick = g.nick || S.nick;
+      S.uid = g.uid || S.uid;
+      S.hesapNo = g.hesapNo || S.hesapNo;
+      S.davet = g.davet || '';
+      S.boyut = g.boyut || 0;
+      S.esler = (g.ag && g.ag.esler) || [];
+      S.agPort = (g.ag && g.ag.port) || 47111;
+      S.tor = g.tor || {};
+      if (g.surum) S.surum = g.surum;
+      if (typeof S.oto === 'undefined') S.oto = true;
+      S.tor.adres = (g.tor && g.tor.onion)
+        ? (g.tor.onion + ':' + ((g.ag && g.ag.port) || 47111)) : '';
+      S.sohbetler = (r[1] && r[1].liste) || [];
+      S.kisiler = (r[2] && r[2].liste) || [];
+      S.cevrimici = (r[2] && r[2].cevrimici) || {};
+      S.istekler = (r[3] && r[3].liste) || [];
+      S.hazir = true;
+      if (gorunum !== 'dm' && !grupBul(gorunum)) gorunum = 'dm';
+      cizUst();
+      cizRay();
+      cizYan();
+      if (ayarlarAcikMi()) ayarlariCiz();
+    });
+  }
+
+  function cizUst() {
+    var av = $('#ben-avatar');
+    if (av) {
+      av.textContent = bas(S.nick || S.kullanici);
+      av.style.background = renk(S.uid);
+    }
+    $('#ben-ad').textContent = S.nick || S.kullanici || '—';
+    var cevrimiciSayi = 0;
+    for (var k in S.cevrimici) if (S.cevrimici[k]) cevrimiciSayi++;
+    var torDur = (S.tor && S.tor.hazir) ? 'Tor ✓ onion' :
+      ((S.tor && S.tor.calisiyor) ? 'Tor başlıyor…' : 'Tor kapalı');
+    $('#ben-durum').textContent = torDur +
+      (cevrimiciSayi > 0 ? ' · ' + cevrimiciSayi + ' çevrimiçi' : '');
+  }
+
+  function sohbetAdi(s) {
+    if (s.ad && String(s.ad).trim()) return s.ad;
+    var k = S.kisiler.filter(function (x) { return x.uid === s.id; })[0];
+    return k ? (k.nick || k.kullanici) : s.id;
+  }
+
+  function grupAdi(i) {
+    try {
+      var v = JSON.parse(i.veri || '{}');
+      return v.ad || 'Grup';
+    } catch (e) { return 'Grup'; }
+  }
+
+  function onizleme(s) {
+    if (s.son && String(s.son).trim()) return s.son;
+    return 'Henüz mesaj yok';
+  }
+
+  // ---------------------------------------------------------------- sunucu rayı (sol şerit)
+  function cizRay() {
+    var dm = document.getElementById('ray-dm');
+    if (dm) dm.classList.toggle('aktif', gorunum === 'dm');
+    var rozet = document.getElementById('ray-rozet');
+    var okunmadi = 0;
+    S.sohbetler.forEach(function (s) {
+      if (s.tip === 'birey') okunmadi += Number(s.okunmadi) || 0;
+    });
+    if (rozet) {
+      rozet.textContent = String(okunmadi);
+      rozet.classList.toggle('gizli', okunmadi <= 0);
+    }
+    var kap = document.getElementById('ray-sunucular');
+    if (!kap) return;
+    var h = '';
+    S.sohbetler.forEach(function (s) {
+      if (s.tip !== 'grup') return;
+      var ad = sohbetAdi(s);
+      var n = Number(s.okunmadi) || 0;
+      h += '<button class="ray-btn sunucu' + (gorunum === s.id ? ' aktif' : '') + '"' +
+        ' data-sunucu="' + kacis(s.id) + '" title="' + kacis(ad) + '"' +
+        ' style="background:' + renk(s.id) + ';color:#0B0918">' + kacis(bas(ad)) +
+        (n > 0 ? '<span class="ray-rozet kucuk">' + n + '</span>' : '') + '</button>';
+    });
+    kap.innerHTML = h;
+    $$('#ray-sunucular [data-sunucu]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        gorunum = el.getAttribute('data-sunucu');
+        cizRay();
+        cizYan();
+      });
+      uzunBas(el, function () { sohbetMenu(el.getAttribute('data-sunucu')); });
+    });
+  }
+
+  // ---------------------------------------------------------------- yan sütun
+  function cizYan() {
+    var ust = document.getElementById('fx-yan-ust');
+    var ic = document.getElementById('fx-yan-icerik');
+    if (!ust || !ic) return;
+    if (gorunum === 'dm') {
+      yanDM(ust, ic);
+      return;
+    }
+    var s = grupBul(gorunum);
+    if (!s) {
+      gorunum = 'dm';
+      yanDM(ust, ic);
+      return;
+    }
+    yanSunucu(s, ust, ic);
+  }
+
+  function yanDM(ust, ic) {
+    ust.innerHTML = '<div class="yan-baslik">Mesajlar</div>' +
+      '<button class="yan-dgm" id="yan-yeni" title="Yeni sohbet / sunucu">＋</button>';
+    var by = document.getElementById('yan-yeni');
+    if (by) by.addEventListener('click', yeniSohbetPaneli);
+
+    var h = '';
+    if (S.istekler.length) {
+      h += '<div class="yan-grup-baslik">İstekler · ' + S.istekler.length + '</div>';
+      S.istekler.forEach(function (i) {
+        var grup = i.tip === 'grup';
+        h += '<div class="yan-istek">' +
+          '<div class="yan-istek-ad">' + kacis(i.nick || i.uid) +
+          ' <span class="yan-istek-tur">' + (grup ? 'grup daveti' : 'mesaj isteği') +
+          (grup ? ' · ' + kacis(grupAdi(i)) : '') + '</span></div>' +
+          '<div class="yan-istek-dgm">' +
+          '<button class="mini" data-istek-red="' + kacis(i.id) + '">Reddet</button>' +
+          '<button class="mini vurgulu" data-istek-kabul="' + kacis(i.id) + '">Kabul</button>' +
+          '</div></div>';
+      });
+    }
+    var dmler = S.sohbetler.filter(function (s) { return s.tip === 'birey'; });
+    if (dmler.length) h += '<div class="yan-grup-baslik">Doğrudan mesajlar</div>';
+    else if (!S.istekler.length) {
+      h += '<div class="yan-bos"><b>Henüz sohbet yok</b>' +
+        'Birinin davet kodunu yapıştır ya da davet kartındaki QR\'ı okut: ' +
+        'mesaj isteği gider, kabul edince yazışırsınız.</div>';
+    }
+    dmler.forEach(function (s) {
+      var ad = sohbetAdi(s);
+      var acik = !!S.cevrimici[s.id];
+      var n = Number(s.okunmadi) || 0;
+      h += '<div class="yan-satir' + (n > 0 ? ' okunmadi' : '') + '" data-dm="' + kacis(s.id) + '">' +
+        '<div class="avatar kucuk" style="background:' + renk(s.id) + '">' + kacis(bas(ad)) +
+        (acik ? '<span class="yan-nokta"></span>' : '') + '</div>' +
+        '<div class="yan-satir-orta"><div class="yan-satir-ad">' + kacis(ad) + '</div>' +
+        '<div class="yan-satir-alt">' + kacis(onizleme(s)) + '</div></div>' +
+        (n > 0 ? '<span class="rozet kucuk">' + n + '</span>' : '') +
+        '</div>';
+    });
+    h += '<div class="yan-alt">' +
+      '<button class="yan-dgm2" id="yan-kisiler">👥 Kişiler (' + S.kisiler.length + ')</button>' +
+      '<button class="yan-dgm2" id="yan-davet">📨 Kişi ekle · davet kodu / QR</button>' +
+      '</div>';
+    ic.innerHTML = h;
+
+    $$('#fx-yan-icerik [data-istek-kabul]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var id = el.getAttribute('data-istek-kabul');
+        cagir('istekKabul', { a: id }).then(function (r) {
+          if (!r.ok) return toast(r.hata || 'Kabul edilemedi');
+          toast(r.mesaj || 'İstek kabul edildi');
+          yukleAna().then(function () { if (r.gid) sohbetAc(r.gid, ''); });
+        });
+      });
+    });
+    $$('#fx-yan-icerik [data-istek-red]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        cagir('istekRed', { a: el.getAttribute('data-istek-red') }).then(function (r) {
+          toast(r.ok ? 'İstek reddedildi' : (r.hata || 'Reddedilemedi'));
+          yukleAna();
+        });
+      });
+    });
+    $$('#fx-yan-icerik [data-dm]').forEach(function (el) {
+      var id = el.getAttribute('data-dm');
+      el.addEventListener('click', function () {
+        if (el.__uzunBasildi) { el.__uzunBasildi = false; return; }
+        sohbetAc(id, '');
+      });
+      uzunBas(el, function () { sohbetMenu(id); });
+    });
+    var kk = document.getElementById('yan-kisiler');
+    if (kk) kk.addEventListener('click', kisilerPaneli);
+    var kd = document.getElementById('yan-davet');
+    if (kd) kd.addEventListener('click', function () { davetEklePaneli(); });
+  }
+
+  function yanSunucu(s, ust, ic) {
+    var id = s.id;
+    var ad = sohbetAdi(s);
+    ust.innerHTML = '<div class="yan-baslik" title="' + kacis(ad) + '">' + kacis(ad) + '</div>' +
+      '<button class="yan-dgm" id="yan-sunucu-menu" title="Sunucu menüsü">⋮</button>';
+    var sn = document.getElementById('yan-sunucu-menu');
+    if (sn) sn.addEventListener('click', function () { sohbetMenu(id); });
+
+    var kanallar = S.kanalOnbellek[id];
+    if (!kanallar) {
+      kanallariYukle(id, function () { if (gorunum === id) cizYan(); });
+      kanallar = [];
+    }
+    var acikKanal = (S.sohbet === id) ? S.kanal : null;
+    var h = '<div class="yan-grup-baslik">Metin kanalları</div>';
+    h += '<button class="yan-kanal' + (acikKanal === '' ? ' aktif' : '') + '" data-kanal="">' +
+      '<span class="kanal-isaret">#</span>genel</button>';
+    kanallar.forEach(function (k) {
+      if (k.ad === 'genel') return;
+      h += '<button class="yan-kanal' + (acikKanal === k.id ? ' aktif' : '') + '" data-kanal="' +
+        kacis(k.id) + '"><span class="kanal-isaret">#</span>' + kacis(k.ad) + '</button>';
+    });
+    h += '<button class="yan-kanal ekle" id="yan-kanal-ekle"><span class="kanal-isaret">＋</span>kanal ekle</button>';
+    h += '<div class="yan-grup-baslik">Sesli</div>';
+    h += '<button class="yan-kanal" id="yan-sesli"><span class="kanal-isaret">🔊</span>Sesli oda</button>';
+    h += '<div class="yan-grup-baslik">Sunucu</div>';
+    h += '<button class="yan-kanal" id="yan-uyeler"><span class="kanal-isaret">👥</span>Üyeler · ' +
+      grupUyeSayisi(s) + '</button>';
+    h += '<button class="yan-kanal" id="yan-uye-ekle"><span class="kanal-isaret">＋</span>Üye ekle</button>';
+    h += '<div class="yan-alt"><button class="yan-dgm2" id="yan-sunucu-davet">🔗 Davet kodum</button>' +
+      '<button class="yan-dgm2" id="yan-sunucu-qr">▦ Davet QR\'ım</button></div>';
+    ic.innerHTML = h;
+
+    $$('#fx-yan-icerik [data-kanal]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        sohbetAc(id, el.getAttribute('data-kanal') || '');
+      });
+    });
+    var ke = document.getElementById('yan-kanal-ekle');
+    if (ke) ke.addEventListener('click', function () { kanalPaneli(id); });
+    var sl = document.getElementById('yan-sesli');
+    if (sl) sl.addEventListener('click', function () { sesliOdaPaneli(id); });
+    var uy = document.getElementById('yan-uyeler');
+    if (uy) uy.addEventListener('click', function () { uyePaneli(id); });
+    var ue = document.getElementById('yan-uye-ekle');
+    if (ue) ue.addEventListener('click', function () { uyePaneli(id); });
+    var sd = document.getElementById('yan-sunucu-davet');
+    if (sd) sd.addEventListener('click', qrPaneli);
+    var sq = document.getElementById('yan-sunucu-qr');
+    if (sq) sq.addEventListener('click', qrPaneli);
+  }
+
+  function kanallariYukle(gid, cb) {
+    cagir('kanallar', { a: gid }).then(function (r) {
+      if (r && r.ok) S.kanalOnbellek[gid] = r.liste || [];
+      if (cb) cb();
+    });
+  }
+
+  // ---------------------------------------------------------------- kişiler paneli
+  function kisilerPaneli() {
+    var h = '<h3>Kişiler (' + S.kisiler.length + ')</h3>';
+    if (S.kisiler.length) {
+      S.kisiler.forEach(function (k) {
+        var acik = !!S.cevrimici[k.uid];
+        var onay = Number(k.onay);
+        var durum = onay === 1 ? (acik ? 'çevrimiçi' : 'çevrimdışı')
+          : (k.yon === 'giden' ? 'istek gönderildi · yanıt bekleniyor' : 'istek geldi');
+        h += '<div class="satir" data-kisi="' + kacis(k.uid) + '">' +
+          '<div class="avatar kucuk" style="background:' + renk(k.uid) + '">' +
+          kacis(bas(k.nick || k.kullanici)) + '</div>' +
+          '<div class="satir-orta"><div class="satir-ad">' + kacis(k.nick || k.kullanici) +
+          (onay === 0 ? ' <span class="etiket">istek</span>' : '') + '</div>' +
+          '<div class="satir-alt">' + kacis(durum) + ' · ' + kacis(k.kullanici || k.uid) + '</div></div>' +
+          (onay === 1 ? '<button class="mini vurgulu" data-yaz="' + kacis(k.uid) + '">Yaz</button>' : '') +
+          '</div>';
+      });
+    } else {
+      h += '<div class="ipucu">Henüz kişi yok. Davet koduyla ekle ya da karşı tarafın QR\'ını okut.</div>';
+    }
+    h += '<div class="dugme-satir"><button class="mini" id="p-davet-ekle2">📨 Davet kodu / QR</button>' +
+      '<button id="p-kapat">Kapat</button></div>';
+    panel(h);
+    $$('#panel [data-kisi]').forEach(function (el) {
+      var uid = el.getAttribute('data-kisi');
+      el.addEventListener('click', function () {
+        if (el.__uzunBasildi) { el.__uzunBasildi = false; return; }
+        sohbetAc(uid, '');
+      });
+      uzunBas(el, function () { kisiMenu(uid); });
+    });
+    $$('#panel [data-yaz]').forEach(function (el) {
+      el.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        sohbetAc(el.getAttribute('data-yaz'), '');
+      });
+    });
+    document.getElementById('p-davet-ekle2').addEventListener('click', function () { davetEklePaneli(); });
+    document.getElementById('p-kapat').addEventListener('click', panelKapat);
+  }
+
+  // ---------------------------------------------------------------- sesli oda
+  function sesliOdaPaneli(gid) {
+    cagir('grupUyeler', { a: gid }).then(function (r) {
+      if (!r.ok) return toast(r.hata || 'Üyeler alınamadı');
+      var liste = r.liste || [];
+      var h = '<h3>🔊 Sesli oda</h3>' +
+        '<div class="ipucu">Uçtan uca şifreli ses. Çağrı <b>birebir</b> kurulur (eşten eşe UDP, arada sunucu yok); ' +
+        'çok katılımcılı oda henüz yok — bir üyeye dokunup doğrudan ara.</div>';
+      liste.forEach(function (m) {
+        if (m.ben) return;
+        h += '<div class="satir"><div class="avatar kucuk" style="background:' + renk(m.uid) + '">' +
+          kacis(bas(m.nick || m.uid)) + '</div>' +
+          '<div class="satir-orta"><div class="satir-ad">' + kacis(m.nick || m.uid) + '</div>' +
+          '<div class="satir-alt">' + (m.cevrimici ? 'çevrimiçi' : 'çevrimdışı') + '</div></div>' +
+          (m.cevrimici ? '<button class="mini vurgulu" data-ses-ara="' + kacis(m.uid) + '">📞 Ara</button>' : '') +
+          '</div>';
+      });
+      h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
+      panel(h);
+      document.getElementById('p-kapat').addEventListener('click', panelKapat);
+      $$('#panel [data-ses-ara]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-ses-ara');
+          panelKapat();
+          aramaYap(false, uid);
+        });
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- yeni sohbet / sunucu
+  function yeniSohbetPaneli() {
+    var h = '<h3>Yeni</h3>';
+    var kabul = S.kisiler.filter(function (k) { return Number(k.onay) === 1; });
+    if (kabul.length) {
+      h += '<div class="ipucu">Kişiye dokun: doğrudan mesaj açılır.</div>';
+      kabul.forEach(function (k) {
+        h += '<div class="satir" data-yeni="' + kacis(k.uid) + '">' +
+          '<div class="avatar kucuk" style="background:' + renk(k.uid) + '">' +
+          kacis(bas(k.nick || k.kullanici)) + '</div>' +
+          '<div class="satir-orta"><div class="satir-ad">' + kacis(k.nick || k.kullanici) + '</div>' +
+          '<div class="satir-alt">' + kacis(k.kullanici || k.uid) + '</div></div></div>';
+      });
+    } else {
+      h += '<div class="ipucu">Kabul edilmiş kişi yok. Önce birini davet koduyla ekle.</div>';
+    }
+    h += '<div class="dugme-satir"><button id="p-grup">＋ Sunucu oluştur</button>' +
+      '<button class="birincil" id="p-davet-ekle">📨 Davet kodu ekle</button></div>';
+    panel(h);
+    $$('#panel [data-yeni]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        panelKapat();
+        sohbetAc(el.getAttribute('data-yeni'), '');
+      });
+    });
+    document.getElementById('p-grup').addEventListener('click', grupPaneli);
+    document.getElementById('p-davet-ekle').addEventListener('click', function () { davetEklePaneli(); });
+  }
+
+  // ------------------------------------------------------------------ ayarlar
+  function ayarlariCiz() {
+    var h = '<div class="ayar-ust"><button class="mini" id="btn-ayar-kapat">← Geri</button>' +
+      '<span class="ayar-baslik">Ayarlar</span><span style="width:64px"></span></div>';
+    h += '<div class="kutu"><h4>Tor · internet üzerinden</h4>' + torOzet() + '</div>';
+    h += '<div class="kutu"><h4>Hesabım</h4>' +
+      '<div class="dikey-satir"><span>Takma ad</span><span class="deger">' + kacis(S.nick) + '</span></div>' +
+      '<div class="dikey-satir"><span>Hesap numarası</span><span class="deger">' + kacis(S.hesapNo || S.kullanici) + '</span></div>' +
+      '<div class="dikey-satir"><span>Kimlik</span><span class="deger">' + kacis(S.uid) + '</span></div>' +
+      '<div class="dikey-satir"><span>Veri boyutu</span><span class="deger">' + boyutYazi(S.boyut) + '</span></div>' +
+      '</div>';
+
+    h += '<div class="kutu"><h4>Hesap anahtarı</h4>' +
+      '<div class="bilgi">Hesabını açan tek şey bu 50 karakterlik anahtardır. Başka bir cihazda ' +
+      'giriş yapmak ya da cihazını değiştirmek için gerekir. Kimseyle paylaşma; paylaşan hesabını verir.</div>' +
+      '<div class="kod" id="anahtar-kutu">•••••-•••••-•••••-•••••-•••••-•••••-•••••-•••••-•••••-•••••</div>' +
+      '<div class="dugme-satir"><button class="mini" id="btn-anahtar-goster">Göster</button>' +
+      '<button class="mini" id="btn-anahtar-kopyala">Kopyala</button></div></div>';
+
+    h += '<div class="kutu"><h4>Davet kodum</h4>' +
+      '<div class="bilgi">Kişinin bu kodu bir kez yapıştırması ya da QR\'ı okutması yeterli; sonra doğrudan yazışabilirsiniz.</div>' +
+      '<div class="qr-mini"><canvas id="davet-qr"></canvas></div>' +
+      '<div class="dugme-satir"><button class="mini" id="btn-qr-buyut">QR\'ı büyüt</button>' +
+      '<button class="mini vurgulu" id="btn-kart-paylas">Kartı paylaş</button></div>' +
+      '<div class="dugme-satir"><button class="mini" id="btn-kart-kaydet">Galeriye kaydet</button>' +
+      '<button class="mini" id="btn-davet-kopyala">Kodu kopyala</button></div>' +
+      '<div class="kod" id="ben-davet" style="margin-top:12px">' + kacis(S.davet || '—') + '</div>' +
+      '</div>';
+
+    h += '<div class="kutu"><h4>Bağlantı</h4>' +
+      '<div class="bilgi">Sunucu yok. Her cihaz kendi <b>.onion</b> adresini kendisi barındırır; ' +
+      'mesajlar Tor ağı üzerinden eşten eşe, uçtan uca şifreli gider. Arada veriyi saklayan bir sunucu yoktur.</div>' +
+      '<div class="dikey-satir"><span>Durum</span><span class="deger">' +
+      (S.esler.length ? S.esler.length + ' kişi bağlı' : 'bağlı kişi yok') + '</span></div>' +
+      '<div class="dugme-satir"><button class="mini" id="btn-gunluk">Ağ günlüğü</button></div></div>';
+
+    h += '<div class="kutu"><h4>Güncelleme</h4>' +
+      '<div class="dikey-satir"><span>Sürüm</span><span class="deger">' +
+      kacis(S.surum || '—') + '</span></div>' +
+      '<div class="bilgi" id="gunc-durum">' +
+      (S.guncelleme ? kacis(guncellemeMetni(S.guncelleme))
+        : 'Güncellemeler GitHub Releases sayfasından (Obrix-rgb/muhur) denetlenir.') +
+      '</div><div class="dugme-satir">' +
+      '<button class="mini" id="btn-gunc-kontrol">Güncellemeyi denetle</button>' +
+      (S.guncelleme && S.guncelleme.guncel === false
+        ? '<button class="mini vurgulu" id="btn-gunc-kur">Güncelle</button>' : '') +
+      '</div></div>';
+
+    var oto = !!S.oto;
+    h += '<div class="kutu"><h4>Oturum</h4>' +
+      '<div class="bilgi">' + (oto
+        ? 'Uygulama kapansa da oturum açık kalır: hesap anahtarın cihazın donanım destekli ' +
+          'keystore\'unda şifreli saklanır, her açılışta yeniden yazmak gerekmez.'
+        : 'Her açılışta hesap anahtarını yeniden yazman gerekir.') + '</div>' +
+      '<div class="dikey-satir"><span>Kapanınca oturumu koru</span>' +
+      '<button class="mini" id="btn-oto">' + (oto ? 'Açık · kapat' : 'Kapalı · aç') + '</button></div>' +
+      '<div class="dugme-satir"><button class="mini" id="btn-kilitle2">Kilitle</button>' +
+      '<button class="mini tehlike" id="btn-cikis">Çıkış yap</button></div></div>';
+
+    h += '<div class="kutu"><h4>Güvenlik</h4><div class="bilgi">' +
+      'Hesap anahtarın 240 bitlik rastgele bir tohumdur; özel anahtarın doğrudan ondan türetilir ' +
+      '(secp256r1 / ECDH + HKDF + AES-256-GCM) ve cihazda bu tohumla sarılıp saklanır. ' +
+      'Hesap numaran açık anahtarından gelir: iki ayrı hesap aynı numarayı alamaz. ' +
+      'Her mesaj tek kullanımlık anahtarla (zincir) şifrelenir: geçmiş mesajlar sonradan çözülemez.</div>' +
+      '<div class="dugme-satir"><button class="mini tehlike" id="btn-kilitle">Kilitle</button>' +
+      '<button class="mini tehlike" id="btn-hesap-sil">Hesabı sil</button></div></div>';
+
+    $('#gorunum-ayarlar').innerHTML = h;
+
+    $('#btn-davet-kopyala').addEventListener('click', function () { kopyala(S.davet); });
+    qrCanvasCiz('davet-qr', S.davet, 720);
+    var qb = document.getElementById('btn-qr-buyut');
+    if (qb) qb.addEventListener('click', qrPaneli);
+    var kp = document.getElementById('btn-kart-paylas');
+    if (kp) kp.addEventListener('click', kartPaylas);
+    var kk = document.getElementById('btn-kart-kaydet');
+    if (kk) kk.addEventListener('click', kartKaydet);
+    function anahtarGetir() {
+      if (S.anahtar) return Promise.resolve({ ok: true, anahtar: S.anahtar });
+      return cagir('anahtarGoster');
+    }
+    var bag = document.getElementById('btn-anahtar-goster');
+    if (bag) bag.addEventListener('click', function () {
+      anahtarGetir().then(function (r) {
+        if (!r || !r.ok) return toast(r && r.hata ? r.hata : 'Anahtar okunamadı');
+        S.anahtar = r.anahtar;
+        var ku = document.getElementById('anahtar-kutu');
+        if (ku) ku.textContent = anahtarGosterim(r.anahtar);
+      });
+    });
+    var bak = document.getElementById('btn-anahtar-kopyala');
+    if (bak) bak.addEventListener('click', function () {
+      anahtarGetir().then(function (r) {
+        if (!r || !r.ok) return toast(r && r.hata ? r.hata : 'Anahtar okunamadı');
+        S.anahtar = r.anahtar;
+        kopyala(anahtarGosterim(r.anahtar));
+      });
+    });
+    var tb = document.getElementById('btn-tor');
+    if (tb) tb.addEventListener('click', function () {
+      if (S.tor && S.tor.calisiyor) {
+        cagir('torDurdur').then(function () { toast('Tor durduruldu'); setTimeout(ayarlariCiz, 600); });
+      } else {
+        toast('Tor başlatılıyor… (30–60 sn sürebilir)');
+        cagir('torBaslat').then(function () { setTimeout(ayarlariCiz, 2500); });
+      }
+    });
+    var tg = document.getElementById('btn-tor-gunluk');
+    if (tg) tg.addEventListener('click', function () {
+      cagir('torDurum').then(function (r) {
+        var satirlar = (r.tor && r.tor.gunluk) || [];
+        var s = satirlar.slice(-80).join('\n') || 'kayıt yok';
+        panel('<h3>Tor günlüğü</h3><div class="kod" style="max-height:50vh">' + kacis(s) + '</div>' +
+          '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
+        $('#p-kapat').addEventListener('click', panelKapat);
+      });
+    });
+    var ta = document.getElementById('btn-tor-adres');
+    if (ta) ta.addEventListener('click', function () {
+      var adres = (S.tor && S.tor.adres) || '';
+      if (!adres) return toast('Tor henüz hazır değil');
+      kopyala(adres);
+    });
+    var dp = document.getElementById('btn-davet-paylas');
+    if (dp) dp.addEventListener('click', function () {
+      var t = document.createElement('textarea');
+      t.value = S.davet;
+      document.body.appendChild(t);
+      t.select();
+      try { document.execCommand('copy'); toast('Davet kodu kopyalandı'); } catch (e) { toast('Kopyalanamadı'); }
+      document.body.removeChild(t);
+    });
+    var gk = document.getElementById('btn-gunc-kontrol');
+    if (gk) gk.addEventListener('click', function () {
+      toast('Güncelleme denetleniyor…');
+      cagir('guncellemeKontrol').then(function (r) {
+        S.guncelleme = r;
+        if (ayarlarAcikMi()) ayarlariCiz();
+        if (r && r.ok && r.guncel === false) guncellemeEkrani(r);
+        else if (r && r.ok) toast('Güncelsin: ' + (r.mevcut || S.surum || ''));
+        else toast(r && r.hata ? ('Denetlenemedi: ' + r.hata) : 'Denetlenemedi');
+      });
+    });
+    var gk2 = document.getElementById('btn-gunc-kur');
+    if (gk2) gk2.addEventListener('click', function () {
+      if (S.guncelleme) guncellemeEkrani(S.guncelleme);
+    });
+    $('#btn-gunluk').addEventListener('click', function () {
+      cagir('gunluk').then(function (r) {
+        var s = (r.satirlar || []).slice(-60).join('\n') || 'kayıt yok';
+        panel('<h3>Ağ günlüğü</h3><div class="kod" style="max-height:50vh">' + kacis(s) + '</div>' +
+          '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
+        $('#p-kapat').addEventListener('click', panelKapat);
+      });
+    });
+    var bo = document.getElementById('btn-oto');
+    if (bo) bo.addEventListener('click', function () {
+      var yeni = !S.oto;
+      cagir('otoGirisAyarla', { acik: yeni }).then(function (r) {
+        S.oto = yeni && r.ok;
+        toast(r.mesaj || (yeni ? 'Açıldı' : 'Kapatıldı'));
+        ayarlariCiz();
+      });
+    });
+    var bc = document.getElementById('btn-cikis');
+    if (bc) bc.addEventListener('click', function () {
+      onayPaneli('Çıkış yap', 'Oturum kapanır; tekrar girmek için hesap anahtarın gerekir. ' +
+        'Mesajlar cihazda kalır.', 'Çıkış', function () {
+        cagir('cikis').then(function () {
+          S.oto = false;
+          ekranGoster('giris');
+          girisEkrani({ kurulu: true, kullanici: S.kullanici });
+        });
+      });
+    });
+    var bk2 = document.getElementById('btn-kilitle2');
+    if (bk2) bk2.addEventListener('click', function () {
+      cagir('cikis').then(function () {
+        S.oto = false;
+        ekranGoster('giris');
+        girisEkrani({ kurulu: true, kullanici: S.kullanici });
+        toast('Kilitlendi — hesap anahtarıyla aç');
+      });
+    });
+    $('#btn-kilitle').addEventListener('click', function () {
+      cagir('cikis').then(function () {
+        panelKapat();
+        S.oto = false;
+        ekranGoster('giris');
+        girisEkrani({ kurulu: true, kullanici: S.kullanici });
+      });
+    });
+    $('#btn-hesap-sil').addEventListener('click', hesapSilPaneli);
+    var ak = document.getElementById('btn-ayar-kapat');
+    if (ak) ak.addEventListener('click', ayarlariKapat);
+  }
+
+  function torOzet() {
+    var t = S.tor || {};
+    if (!t.calisiyor) {
+      return '<div class="bilgi">Tor kapalı. Uygulama açılınca Tor kendiliğinden başlar: ' +
+        'bir <b>.onion</b> adresi açar ve tüm mesajlar internet üzerinden, <b>aradaki hiçbir sunucu olmadan</b> ' +
+        'şifreli gider. Wi-Fi şart değil; mobil veri de yeter.</div>' +
+        (t.hata ? '<div class="ipucu" style="color:#FFB3AE">' + kacis(t.hata) + '</div>' : '') +
+        '<div class="dugme-satir"><button class="birincil" id="btn-tor">Tor\'u başlat</button>' +
+        '<button class="mini" id="btn-tor-gunluk">Günlük</button></div>';
+    }
+    var hazir = !!t.hazir;
+    return '<div class="bilgi">' + (hazir
+      ? '✓ Tor hazır. Arkadaşların bu <b>.onion</b> adresiyle sana her yerden ulaşır:'
+      : '⏳ Tor başlıyor… (devre kurulumu 30–60 sn)') + '</div>' +
+      '<div class="kod" id="tor-adres">' + kacis((t.adres || 'henüz yok')) + '</div>' +
+      (t.hata ? '<div class="ipucu" style="color:#FFB3AE">' + kacis(t.hata) + '</div>' : '') +
+      '<div class="dugme-satir"><button class="mini" id="btn-tor-adres">Adresi kopyala</button>' +
+      '<button class="mini" id="btn-tor-gunluk">Günlük</button>' +
+      '<button class="mini tehlike" id="btn-tor">Durdur</button></div>';
+  }
+
+  function guncellemeMetni(g) {
+    if (!g) return '';
+    if (g.ok === false) return 'Denetlenemedi: ' + (g.hata || 'bilinmeyen hata');
+    if (g.guncel) return 'Güncelsin (' + (g.mevcut || S.surum || '') + ').';
+    return 'Yeni sürüm hazır: ' + (g.surum || '?') + ' — güncellenmeden kullanılamaz.';
+  }
+
+  var guncKatman = null;
+
+  function guncellemeEkrani(g) {
+    S.guncelleme = g;
+    var eski = document.getElementById('guncelleme-katman');
+    if (eski && eski.parentNode) eski.parentNode.removeChild(eski);
+    if (g.guncel !== false) return;
+    var k = document.createElement('div');
+    k.id = 'guncelleme-katman';
+    k.style.cssText = 'position:fixed;inset:0;z-index:999;background:#0D0C15;' +
+      'display:flex;flex-direction:column;justify-content:center;padding:26px;gap:14px;' +
+      'font-family:-apple-system,Roboto,sans-serif;color:#ECEBF5';
+    k.innerHTML =
+      '<div style="font-size:13px;letter-spacing:.6px;color:#7C6BF7;font-weight:800">GÜNCELLEME GEREKLİ</div>' +
+      '<div style="font-size:26px;font-weight:800;line-height:1.15">Mühür ' +
+      kacis(g.surum || '') + '</div>' +
+      '<div style="font-size:14px;color:#9694B0">Mevcut sürüm: ' + kacis(g.mevcut || S.surum || '') +
+      '<br>Yeni sürüm yüklenmeden uygulama kullanılamaz.</div>' +
+      '<div style="background:#1A1929;border:1px solid rgba(255,255,255,.08);border-radius:14px;' +
+      'padding:14px;font-size:13.5px;line-height:1.5;max-height:38vh;overflow:auto;white-space:pre-wrap">' +
+      kacis(g.notlar || 'Yeni sürüm yayında.') + '</div>' +
+      '<div id="gunc-yuzde" style="font-size:13px;color:#9694B0">' +
+      (g.boyut ? ('Boyut: ' + boyutYazi(g.boyut)) : '') + '</div>' +
+      '<button class="birincil" id="gunc-indir">İndir ve kur</button>' +
+      '<div class="dugme-satir">' +
+      '<button class="mini" id="gunc-tarayici">Tarayıcıda aç</button>' +
+      '<button class="mini" id="gunc-tekrar">Tekrar dene</button></div>';
+    document.body.appendChild(k);
+    guncKatman = k;
+    var indir = document.getElementById('gunc-indir');
+    indir.addEventListener('click', function () {
+      indir.disabled = true;
+      document.getElementById('gunc-yuzde').textContent = 'İndiriliyor…';
+      cagir('guncellemeIndir', { a: g.url }).then(function (r) {
+        if (!r.ok) {
+          indir.disabled = false;
+          document.getElementById('gunc-yuzde').textContent = 'Hata: ' + (r.hata || 'indirilemedi');
+          return;
+        }
+        cagir('guncellemeKur').then(function (r2) {
+          indir.disabled = false;
+          document.getElementById('gunc-yuzde').textContent =
+            r2.ok ? 'Kurulum ekranı açıldı — kurunca uygulama yeni sürümle açılır.' :
+              (r2.hata || 'Kurulum açılamadı') + (r2.ayar ? ' (açılan ayardan izin ver, sonra tekrar bas)' : '');
+        });
+      });
+    });
+    document.getElementById('gunc-tekrar').addEventListener('click', function () {
+      cagir('guncellemeKontrol').then(function (r) {
+        if (r && r.ok && r.guncel === false) guncellemeEkrani(r);
+        else toast('Güncelsin');
+      });
+    });
+    var tar = document.getElementById('gunc-tarayici');
+    if (tar) tar.addEventListener('click', function () {
+      cagir('guncellemeAc', { a: g.sayfa || g.url || '' });
+    });
+  }
+
+  function kopyala(metin) {
+    var t = document.createElement('textarea');
+    t.value = metin || '';
+    t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t);
+    t.select();
+    try { document.execCommand('copy'); toast('Kopyalandı'); } catch (e) { toast('Kopyalanamadı'); }
+    document.body.removeChild(t);
+  }
+
+  function ipPaneli() {
+    panel('<h3>IP ile bağlan</h3>' +
+      '<div class="ipucu">Aynı ağda keşif yayını engellenmişse (ör. kurumsal Wi-Fi) ' +
+      'karşı tarafın IP adresini elle girin.</div>' +
+      '<label>IP adresi</label><input id="p-ip" placeholder="192.168.1.42" inputmode="decimal">' +
+      '<label>Port</label><input id="p-port" value="47111" inputmode="numeric">' +
+      '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
+      '<button class="birincil" id="p-tamam">Bağlan</button></div>');
+    $('#p-iptal').addEventListener('click', panelKapat);
+    $('#p-tamam').addEventListener('click', function () {
+      var ip = $('#p-ip').value.trim(), port = parseInt($('#p-port').value, 10) || 47111;
+      if (!ip) return toast('IP gir');
+      cagir('ipBaglan', { a: ip, port: port }).then(function (r) {
+        panelKapat();
+        toast(r.mesaj || r.hata || 'Deneniyor');
+        setTimeout(yukleAna, 1800);
+      });
+    });
+  }
+
+  function hesapSilPaneli() {
+    panel('<h3>Hesabı sil</h3>' +
+      '<div class="ipucu">Bu cihazdaki <b>tüm</b> mesajlar, kişiler, medya ve anahtarlar silinir. ' +
+      'Geri alınamaz. Hesabını başka cihazda açmak istersen hesap anahtarın yine çalışır; ' +
+      'bu cihazdaki her şey gider.</div>' +
+      '<label>Onay: 11 haneli hesap numaranı yaz</label><input id="p-onay" inputmode="numeric" maxlength="14">' +
+      '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
+      '<button class="birincil" id="p-sil" style="background:#F0524B;color:#fff">Kalıcı sil</button></div>');
+    $('#p-iptal').addEventListener('click', panelKapat);
+    $('#p-sil').addEventListener('click', function () {
+      cagir('hesabiSil', { a: $('#p-onay').value }).then(function (r) {
+        if (!r.ok) return toast(r.hata || 'Silinemedi');
+        panelKapat();
+        S.anahtar = '';
+        ekranGoster('giris');
+        toast('Hesap ve tüm veriler silindi');
+      });
+    });
+  }
+
+  /** Uzun basma algısı (mobil): 500 ms basılı tutunca tetikler. */
+  function uzunBas(el, cb) {
+    var zaman = 0;
+    el.addEventListener('touchstart', function () {
+      zaman = setTimeout(function () {
+        el.__uzunBasildi = true;
+        if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+        cb();
+      }, 500);
+    }, { passive: true });
+    var iptal = function () { clearTimeout(zaman); };
+    el.addEventListener('touchend', iptal);
+    el.addEventListener('touchmove', iptal);
+    el.addEventListener('touchcancel', iptal);
+    el.addEventListener('contextmenu', function (ev) { ev.preventDefault(); el.__uzunBasildi = true; cb(); });
+  }
+
+  function onayPaneli(baslik, metin, dugme, cb) {
+    panel('<h3>' + kacis(baslik) + '</h3><div class="ipucu">' + kacis(metin) + '</div>' +
+      '<div class="dugme-satir"><button id="p-iptal">Vazgeç</button>' +
+      '<button class="birincil" id="p-onay" style="background:#F0524B;color:#fff">' +
+      kacis(dugme) + '</button></div>');
+    document.getElementById('p-iptal').addEventListener('click', panelKapat);
+    document.getElementById('p-onay').addEventListener('click', function () {
+      panelKapat();
+      cb();
+    });
+  }
+
+  /** Sohbet satırı menüsü: temizle ya da kişiyi/grupu tamamen sil. */
+  function sohbetMenu(id) {
+    var s = S.sohbetler.filter(function (x) { return x.id === id; })[0] ||
+      { id: id, tip: 'birey', ad: '' };
+    var grup = s.tip === 'grup';
+    panel('<h3>' + kacis(sohbetAdi(s)) + '</h3>' +
+      '<div class="ipucu">' + (grup
+        ? 'Grup, kanalları ve tüm mesajları silinir.'
+        : 'Kişi ve bu kişiyle olan tüm mesajlar silinir.') + ' Geri alınamaz.</div>' +
+      '<div class="satir" id="p-ac"><div class="satir-orta"><div class="satir-ad">Sohbeti aç</div></div></div>' +
+      '<div class="satir" id="p-temizle"><div class="satir-orta"><div class="satir-ad">Mesajları temizle</div>' +
+      '<div class="satir-alt">Kişi listede kalır, konuşma silinir</div></div></div>' +
+      '<div class="satir" id="p-sil"><div class="satir-orta"><div class="satir-ad" ' +
+      'style="color:#FFB3AE">' + (grup ? 'Grubu sil' : 'Kişiyi sil') + '</div>' +
+      '<div class="satir-alt">Listeden tamamen kaldır</div></div></div>' +
+      '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
+    document.getElementById('p-kapat').addEventListener('click', panelKapat);
+    document.getElementById('p-ac').addEventListener('click', function () {
+      panelKapat();
+      sohbetAc(id, '');
+    });
+    document.getElementById('p-temizle').addEventListener('click', function () {
+      panelKapat();
+      onayPaneli('Mesajları temizle', 'Bu sohbetteki tüm mesajlar silinecek.', 'Temizle', function () {
+        cagir('sohbetSil', { a: id }).then(function (r) {
+          toast(r.ok ? 'Mesajlar temizlendi' : (r.hata || 'Temizlenemedi'));
+          if (S.sohbet === id) mesajlariYukle(true);
+          yukleAna();
+        });
+      });
+    });
+    document.getElementById('p-sil').addEventListener('click', function () {
+      panelKapat();
+      onayPaneli(grup ? 'Grubu sil' : 'Kişiyi sil',
+        (grup ? 'Grup' : 'Kişi') + ' ve tüm mesajlar bu cihazdan kalıcı olarak silinecek.',
+        'Sil', function () {
+          cagir('sohbetTamSil', { a: id }).then(function (r) {
+            toast(r.mesaj || r.hata || 'Silindi');
+            if (S.sohbet === id) { S.sohbet = null; ekranGoster('ana'); }
+            yukleAna();
+          });
+        });
+    });
+  }
+
+  /** Kişiler listesindeki satır menüsü. */
+  function kisiMenu(uid) {
+    var k = S.kisiler.filter(function (x) { return x.uid === uid; })[0] || { uid: uid, nick: uid };
+    panel('<h3>' + kacis(k.nick || k.kullanici || uid) + '</h3>' +
+      '<div class="dikey-satir"><span>Kimlik</span><span class="deger">' + kacis(uid) + '</span></div>' +
+      '<div class="satir" id="p-ac"><div class="satir-orta"><div class="satir-ad">Sohbeti aç</div></div></div>' +
+      '<div class="satir" id="p-sil"><div class="satir-orta"><div class="satir-ad" ' +
+      'style="color:#FFB3AE">Kişiyi sil</div><div class="satir-alt">Mesajlar da silinir</div></div></div>' +
+      '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
+    document.getElementById('p-kapat').addEventListener('click', panelKapat);
+    document.getElementById('p-ac').addEventListener('click', function () {
+      panelKapat();
+      sohbetAc(uid, '');
+    });
+    document.getElementById('p-sil').addEventListener('click', function () {
+      panelKapat();
+      onayPaneli('Kişiyi sil', 'Kişi ve tüm mesajları bu cihazdan silinecek.', 'Sil', function () {
+        cagir('kisiSil', { a: uid }).then(function (r) {
+          toast(r.mesaj || r.hata || 'Silindi');
+          yukleAna();
+        });
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------ davet / grup
+  function davetEklePaneli(onDolgu) {
+    panel('<h3>Davet koduyla kişi ekle</h3>' +
+      '<div class="ipucu">Karşı tarafın <b>Ayarlar → Davet kodum</b> ekranındaki kodu yapıştır ya da ' +
+      'karşı tarafın <b>davet kartındaki QR\'ı</b> okut. Eklediğinde ona bir <b>mesaj isteği</b> gider; ' +
+      'kabul edince yazışabilirsiniz.</div>' +
+      '<button class="mini vurgulu" id="p-qr-okut" style="width:100%;margin-bottom:12px">QR okut (kamera)</button>' +
+      '<label>Davet kodu</label>' +
+      '<textarea class="kod" id="p-kod" placeholder="MHR1… (kodu yapıştır)"></textarea>' +
+      '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
+      '<button class="birincil" id="p-ekle">İstek gönder</button></div>');
+    var alan = $('#p-kod');
+    if (onDolgu && typeof onDolgu === 'string') alan.value = onDolgu;
+    function gonder() {
+      var kod = ($('#p-kod').value || '').trim();
+      if (!kod) return toast('Kod boş');
+      cagir('davetCoz', { a: kod }).then(function (r) {
+        if (!r.ok) return toast(r.hata || 'Eklenemedi');
+        panelKapat();
+        toast(r.mesaj || 'Mesaj isteği gönderildi');
+        yukleAna();
+      });
+    }
+    $('#p-qr-okut').addEventListener('click', qrOkut);
+    $('#p-iptal').addEventListener('click', function () { cagir('qrDurdur'); qrSeritKapat(); panelKapat(); });
+    $('#p-ekle').addEventListener('click', gonder);
+  }
+
+  function grupPaneli() {
+    var h = '<h3>Yeni grup</h3><label>Grup adı</label>' +
+      '<input id="p-grupad" placeholder="ör. Aile, Proje Ekibi">' +
+      '<label>Üyeler (davet gönderilir)</label>';
+    var kabul = S.kisiler.filter(function (k) { return Number(k.onay) === 1; });
+    if (!kabul.length) h += '<div class="ipucu">Henüz kabul edilmiş kişi yok. Önce davet koduyla kişi ekle.</div>';
+    kabul.forEach(function (k) {
+      h += '<div class="secim" data-uid="' + kacis(k.uid) + '">' +
+        '<input type="checkbox" value="' + kacis(k.uid) + '">' +
+        '<div class="avatar kucuk" style="background:' + renk(k.uid) + '">' +
+        kacis(bas(k.nick || k.kullanici)) + '</div>' +
+        '<div style="flex:1">' + kacis(k.nick || k.kullanici) + '</div></div>';
+    });
+    h += '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
+      '<button class="birincil" id="p-olustur">Oluştur</button></div>';
+    panel(h);
+    $$('#panel .secim').forEach(function (el) {
+      el.addEventListener('click', function (ev) {
+        var k = el.querySelector('input');
+        if (ev.target !== k) k.checked = !k.checked;
+        el.classList.toggle('secilmis', k.checked);
+      });
+    });
+    $('#p-iptal').addEventListener('click', panelKapat);
+    $('#p-olustur').addEventListener('click', function () {
+      var ad = $('#p-grupad').value.trim();
+      if (!ad) return toast('Grup adı gir');
+      var uyeler = $$('#panel input[type=checkbox]').filter(function (c) { return c.checked; })
+        .map(function (c) { return c.value; });
+      cagir('grupOlustur', { a: ad, uyeler: uyeler }).then(function (r) {
+        if (!r.ok) return toast(r.hata || 'Oluşturulamadı');
+        panelKapat();
+        toast('Grup oluşturuldu; davetler gönderildi');
+        yukleAna().then(function () { if (r.id) sohbetAc(r.id, ''); });
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------ sohbet
+  var kaydirmaKilidi = false;
+
+  function kanalAdiBul(gid, kid) {
+    if (!kid) return 'genel';
+    var l = S.kanalOnbellek[gid] || S.kanallar || [];
+    for (var i = 0; i < l.length; i++) if (l[i].id === kid) return l[i].ad;
+    var p = String(kid).split('_');
+    return p[p.length - 1] || 'kanal';
+  }
+
+  function sohbetUstCiz(s) {
+    var grup = s.tip === 'grup' || String(s.id).substring(0, 2) === 'g_';
+    if (grup) {
+      $('#sohbet-ad').textContent = '# ' + kanalAdiBul(s.id, S.kanal);
+      $('#sohbet-avatar').textContent = '#';
+      $('#sohbet-avatar').style.background = 'linear-gradient(135deg,#3A3557,#262238)';
+    } else {
+      $('#sohbet-ad').textContent = sohbetAdi(s);
+      $('#sohbet-avatar').textContent = bas(sohbetAdi(s));
+      $('#sohbet-avatar').style.background = renk(s.id);
+    }
+    $('#btn-arama').classList.toggle('gizli', grup);
+    $('#btn-video').classList.toggle('gizli', grup);
+    guncelleSohbetDurum();
+  }
+
+  function sohbetAc(id, kanal) {
+    S.sohbet = id;
+    S.kanal = kanal || '';
+    S.mesajlar = [];
+    var s = S.sohbetler.filter(function (x) { return x.id === id; })[0];
+    if (!s) s = { id: id, tip: (String(id).substring(0, 2) === 'g_') ? 'grup' : 'birey', ad: '' };
+    if (s.tip === 'grup') gorunum = id;
+    ekranGoster('sohbet');
+    sohbetUstCiz(s);
+    if (s.tip === 'grup') kanallariYukle(id, function () {
+      if (S.sohbet === id) sohbetUstCiz(s);
+    });
+    mesajlariYukle(true).then(function () {
+      kanallariCiz(s);
+    });
+    cagir('okundu', { a: id, b: S.kanal });
+  }
+
+  function guncelleSohbetDurum() {
+    if (!S.sohbet) return;
+    var cev = S.cevrimici[S.sohbet];
+    var d = $('#sohbet-durum');
+    if (S.sohbet.substring(0, 2) === 'g_') {
+      var gs = grupBul(S.sohbet);
+      d.textContent = (gs ? sohbetAdi(gs) + ' · ' : '') + 'uçtan uca şifreli';
+      d.className = 'durum';
+    } else {
+      d.textContent = cev ? 'çevrimiçi' : 'çevrimdışı · ağda bekleniyor';
+      d.className = 'durum' + (cev ? ' cevrimici' : '');
+    }
+  }
+
+  function kanallariCiz(s) {
+    var serit = document.getElementById('kanal-seridi');
+    if (serit) serit.classList.add('gizli');
+    if (s && s.tip === 'grup' && S.kanallar && S.kanallar.length) {
+      S.kanalOnbellek[s.id] = S.kanallar.slice();
+    }
+  }
+
+  function kanalPaneli(grupId) {
+    var gid = grupId || S.sohbet;
+    panel('<h3>Yeni kanal</h3>' +
+      '<div class="ipucu">Gruplar konu başlıklarına ayrılır (ör. genel, duyurular, proje-x). ' +
+      'Her kanalın mesajları ayrı akar; tüm üyeler görür.</div>' +
+      '<label>Kanal adı</label><input id="p-kanalad" placeholder="ör. duyurular">' +
+      '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
+      '<button class="birincil" id="p-ekle">Oluştur</button></div>');
+    $('#p-iptal').addEventListener('click', panelKapat);
+    $('#p-ekle').addEventListener('click', function () {
+      var ad = $('#p-kanalad').value.trim();
+      if (!ad) return toast('Ad gir');
+      cagir('kanalEkle', { a: gid, b: ad }).then(function (r) {
+        if (!r.ok) return toast(r.hata || 'Eklenemedi');
+        panelKapat();
+        toast(r.mesaj || 'Kanal oluşturuldu');
+        delete S.kanalOnbellek[gid];
+        kanallariYukle(gid, function () {
+          if (S.sohbet === gid && S.kanal === '') sohbetAc(gid, '');
+          cizYan();
+        });
+      });
+    });
+  }
+
+  function mesajlariYukle(alta) {
+    if (!S.sohbet) return Promise.resolve();
+    return cagir('mesajlar', { a: S.sohbet, b: S.kanal, limit: 120 }).then(function (r) {
+      S.mesajlar = (r && r.liste) || [];
+      S.kanallar = (r && r.kanallar) || [];
+      cizMesajlar();
+      kanallariCiz(S.sohbetler.filter(function (x) { return x.id === S.sohbet; })[0] ||
+        { id: S.sohbet, tip: (S.sohbet && S.sohbet.substring(0, 2) === 'g_') ? 'grup' : 'birey' });
+      if (alta) altaKaydir(true);
+    });
+  }
+
+  function cizMesajlar() {
+    var kap = $('#mesaj-alani');
+    if (!S.mesajlar.length) {
+      kap.innerHTML = '<div class="bos"><b>Mesaj yok</b>İlk mesajı sen yaz. ' +
+        'Sohbet metinleri cihazda şifreli saklanır.</div>';
+      return;
+    }
+    var h = '';
+    var gun = '';
+    var grupMu = S.sohbet && S.sohbet.substring(0, 2) === 'g_';
+    S.mesajlar.forEach(function (m) {
+      var g = tarihEtiketi(m.ts);
+      if (g !== gun) {
+        gun = g;
+        h += '<div class="gun">' + kacis(g) + '</div>';
+      }
+      h += balon(m, grupMu);
+    });
+    kap.innerHTML = h;
+    $$('#mesaj-alani img[data-buyuk]').forEach(function (i) {
+      i.addEventListener('click', function () {
+        panel('<div style="text-align:center"><img src="' + i.getAttribute('src') +
+          '" style="max-width:100%;border-radius:12px"></div>' +
+          '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
+        $('#p-kapat').addEventListener('click', panelKapat);
+      });
+    });
+  }
+
+  function balon(m, grupMu) {
+    var giden = m.yon === 'giden';
+    var ic = '';
+    if (grupMu && !giden && m.gonderen) {
+      var k = S.kisiler.filter(function (x) { return x.uid === m.gonderen; })[0];
+      ic += '<div class="gonderen">' + kacis(k ? (k.nick || k.kullanici) : m.gonderen) + '</div>';
+    }
+    var tur = m.tur || 'metin';
+    if (tur === 'resim') {
+      ic += '<img data-buyuk="1" loading="lazy" src="' + medyaUrl(m.dosya) + '" alt="' +
+        kacis(m.ad || 'resim') + '">';
+      if (m.govde) ic += kacis(m.govde);
+    } else if (tur === 'video') {
+      ic += '<video controls preload="metadata" src="' + medyaUrl(m.dosya) + '"></video>';
+      if (m.govde) ic += kacis(m.govde);
+    } else if (tur === 'ses') {
+      ic += '<audio controls preload="none" style="width:220px" src="' + medyaUrl(m.dosya) + '"></audio>';
+    } else if (tur === 'dosya') {
+      ic += '<a class="dosya-kart" href="' + medyaUrl(m.dosya) + '" target="_blank" download>' +
+        '<span class="simg">📎</span><span class="dsag"><span class="dad">' + kacis(m.ad || 'dosya') +
+        '</span><span class="dboy">' + boyutYazi(m.boy) + '</span></span></a>';
+      if (m.govde) ic += kacis(m.govde);
+    } else {
+      ic += kacis(m.govde || '');
+    }
+    var tik = '';
+    if (giden) {
+      if (m.durum === 'okundu') tik = '<span class="tik okundu">✓✓</span>';
+      else if (m.durum === 'teslim' || m.durum === 'gonderildi') tik = '<span class="tik">✓✓</span>';
+      else if (m.durum === 'gonderiliyor') {
+        var y = S.yuzdeler[m.dosya];
+        tik = '<span class="tik">' + (y != null ? y + '%' : '…') + '</span>';
+      } else tik = '<span class="tik">◌</span>';
+    }
+    return '<div class="balon ' + (giden ? 'giden' : 'gelen') + '">' + ic +
+      '<div class="meta">' + saat(m.ts) + tik + '</div></div>';
+  }
+
+  function altaKaydir(hemen) {
+    var kap = $('#mesaj-alani');
+    if (!kap) return;
+    setTimeout(function () { kap.scrollTop = kap.scrollHeight; }, hemen ? 0 : 60);
+  }
+
+  // ------------------------------------------------------------------ gönderme
+  var metinKutu = $('#metin');
+  function metinBoyutla() {
+    metinKutu.style.height = 'auto';
+    metinKutu.style.height = Math.min(116, metinKutu.scrollHeight) + 'px';
+  }
+  metinKutu.addEventListener('input', function () {
+    metinBoyutla();
+    var simdi = Date.now();
+    if (simdi - S.sonYazma > 2500 && S.sohbet) {
+      S.sonYazma = simdi;
+      cagir('yaziyor', { a: S.sohbet, b: S.kanal, on: true });
+    }
+  });
+  metinKutu.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      gonder();
+    }
+  });
+  $('#btn-gonder').addEventListener('click', gonder);
+
+  function gonder() {
+    var metin = metinKutu.value.trim();
+    if (!metin || !S.sohbet) return;
+    metinKutu.value = '';
+    metinBoyutla();
+    var gecici = {
+      id: 'tmp' + Date.now(), yon: 'giden', tur: 'metin', govde: metin,
+      ts: Date.now(), durum: 'bekliyor', gonderen: S.uid
+    };
+    S.mesajlar.push(gecici);
+    cizMesajlar();
+    altaKaydir();
+    cagir('gonder', { a: S.sohbet, b: S.kanal, c: metin }).then(function (r) {
+      if (!r.ok) {
+        toast(r.hata || 'Gönderilemedi');
+        S.mesajlar = S.mesajlar.filter(function (x) { return x.id !== gecici.id; });
+        cizMesajlar();
+        return;
+      }
+      gecici.id = r.id;
+      gecici.durum = r.durum || 'gonderildi';
+      cizMesajlar();
+      altaKaydir();
+    });
+  }
+
+  $('#btn-ekle').addEventListener('click', function () {
+    cagir('dosyaSec', { a: S.sohbet, b: S.kanal }).then(function (r) {
+      if (r && !r.ok) toast(r.hata || 'Açılamadı');
+    });
+  });
+
+  $('#btn-geri').addEventListener('click', function () {
+    ekranGoster('ana');
+    S.sohbet = null;
+    yukleAna();
+  });
+
+  $('#btn-arama').addEventListener('click', function () {
+    aramaYap(false);
+  });
+
+  $('#btn-video').addEventListener('click', function () {
+    aramaYap(true);
+  });
+
+  function aramaYap(video, hedef) {
+    var hd = hedef || S.sohbet;
+    if (!hd) return;
+    S.bekleyenVideo = !!video;
+    toast(video ? 'Görüntülü aranıyor…' : 'Aranıyor…');
+    cagir(video ? 'goruntuluArama' : 'arama', { a: hd }).then(function (r) {
+      if (r.ok) return;
+      if (r.hata === 'MIKROFON_IZNI' || r.hata === 'KAMERA_IZNI') {
+        cagir('aramaIzinIste', { video: !!video }).then(function () {
+          cagir(video ? 'goruntuluArama' : 'arama', { a: hd }).then(function (r2) {
+            if (!r2.ok) toast(r2.hata || 'Arama başlatılamadı');
+          });
+        });
+        return;
+      }
+      toast(r.hata || 'Arama başlatılamadı');
+    });
+  }
+
+  $('#btn-sohbet-menu').addEventListener('click', function () {
+    var s = S.sohbetler.filter(function (x) { return x.id === S.sohbet; })[0] ||
+      { id: S.sohbet, tip: 'birey', ad: '' };
+    var grup = s.tip === 'grup';
+    var h = '<h3>' + kacis(sohbetAdi(s)) + '</h3>' +
+      '<div class="dikey-satir"><span>Kimlik</span><span class="deger">' + kacis(s.id) + '</span></div>' +
+      '<div class="dikey-satir"><span>Tür</span><span class="deger">' +
+      (grup ? 'grup (üye sayısı ' + String(s.uyeler || '').split(',').filter(Boolean).length + ')' : 'birebir') +
+      '</span></div>';
+    if (grup) {
+      h += '<div class="dugme-satir"><button id="p-uye">👥 Üyeler (' +
+        (String(s.uyeler || '').split(',').filter(Boolean).length + 1) + ')</button>' +
+        '<button id="p-kanal">＋ Kanal</button></div>';
+    }
+    h += '<div class="dugme-satir"><button class="tehlike" id="p-temizle" ' +
+      'style="color:#FFB3AE;border-color:rgba(240,82,75,.4)">Sohbeti temizle</button>' +
+      '<button class="tehlike" id="p-kisi-sil" ' +
+      'style="color:#FFB3AE;border-color:rgba(240,82,75,.4)">' +
+      (grup ? 'Grubu sil' : 'Kişiyi sil') + '</button></div>';
+    panel(h);
+    if (grup) {
+      $('#p-kanal').addEventListener('click', function () { panelKapat(); kanalPaneli(); });
+      $('#p-uye').addEventListener('click', uyePaneli);
+    }
+    $('#p-temizle').addEventListener('click', function () {
+      cagir('sohbetSil', { a: S.sohbet }).then(function (r) {
+        panelKapat();
+        toast(r.mesaj || 'Temizlendi');
+        mesajlariYukle(true);
+      });
+    });
+    var ks = document.getElementById('p-kisi-sil');
+    if (ks) ks.addEventListener('click', function () {
+      var silinen = S.sohbet;
+      panelKapat();
+      onayPaneli(grup ? 'Grubu sil' : 'Kişiyi sil',
+        'Bu sohbet ve tüm mesajlar bu cihazdan kalıcı olarak silinecek.', 'Sil', function () {
+          cagir('sohbetTamSil', { a: silinen }).then(function (r) {
+            toast(r.mesaj || r.hata || 'Silindi');
+            S.sohbet = null;
+            ekranGoster('ana');
+            yukleAna();
+          });
+        });
+    });
+  });
+
+  function uyePaneli(grupId) {
+    var gid = grupId || S.sohbet;
+    cagir('grupUyeler', { a: gid }).then(function (r) {
+      if (!r.ok) return toast(r.hata || 'Üyeler alınamadı');
+      var liste = r.liste || [];
+      var uyeSet = {};
+      (r.uyeler || []).forEach(function (u) { uyeSet[u] = true; });
+      var h = '<h3>Üyeler (' + (r.sayi || liste.length) + ')</h3>';
+      liste.forEach(function (m) {
+        h += '<div class="satir">' +
+          '<div class="avatar kucuk" style="background:' + renk(m.uid) + '">' +
+          kacis(bas(m.nick || m.uid)) + '</div>' +
+          '<div class="satir-orta"><div class="satir-ad">' + kacis(m.nick || m.uid) +
+          (m.ben ? ' <span class="etiket">sen</span>' : '') + '</div>' +
+          '<div class="satir-alt">' + kacis(m.uid) + ' · ' + kacis(m.durum || '') + '</div></div>' +
+          (m.cevrimici && !m.ben ? '<span class="nokta acik"></span>' : '') + '</div>';
+      });
+      h += '<label style="margin-top:14px">Gruba üye ekle (davet gönderilir)</label>';
+      var aday = S.kisiler.filter(function (k) {
+        return Number(k.onay) === 1 && !uyeSet[k.uid] && k.uid !== S.uid;
+      });
+      if (!aday.length) {
+        h += '<div class="ipucu">Eklenebilecek kişi yok — tüm kişiler ya grupta ya da henüz davet bekliyor.</div>';
+      }
+      aday.forEach(function (k) {
+        h += '<div class="satir" data-ekle="' + kacis(k.uid) + '">' +
+          '<div class="avatar kucuk" style="background:' + renk(k.uid) + '">' +
+          kacis(bas(k.nick || k.kullanici)) + '</div>' +
+          '<div class="satir-orta"><div class="satir-ad">' + kacis(k.nick || k.kullanici) + '</div>' +
+          '<div class="satir-alt">' + kacis(k.uid) + '</div></div>' +
+          '<button class="mini vurgulu">＋ Davet</button></div>';
+      });
+      h += '<div class="satir" id="p-kodlu"><div class="satir-orta">' +
+        '<div class="satir-ad">Davet koduyla üye ekle</div>' +
+        '<div class="satir-alt">Kodu yapıştır: kişi eklenir + grup daveti gider</div></div></div>';
+      h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
+      panel(h);
+      $$('#panel [data-ekle]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-ekle');
+          cagir('grupUyeDavet', { a: gid, b: uid }).then(function (x) {
+            toast(x.ok ? (x.mesaj || 'Davet gönderildi') : (x.hata || 'Gönderilemedi'));
+            if (x.ok) uyePaneli(gid);
+          });
+        });
+      });
+      document.getElementById('p-kodlu').addEventListener('click', function () {
+        panel('<h3>Davet koduyla üye ekle</h3>' +
+          '<div class="ipucu">Kişinin davet kodunu yapıştır. Kişi eklenir ve gruba davet gönderilir ' +
+          '(önce mesaj isteğini kabul etmesi gerekir).</div>' +
+          '<textarea class="kod" id="p-kod" placeholder="MHR1…"></textarea>' +
+          '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
+          '<button class="birincil" id="p-ekle2">Ekle ve davet et</button></div>');
+        document.getElementById('p-iptal').addEventListener('click', panelKapat);
+        document.getElementById('p-ekle2').addEventListener('click', function () {
+          var kod = (document.getElementById('p-kod').value || '').trim();
+          if (!kod) return toast('Kod boş');
+          cagir('grupDavetKodla', { a: gid, b: kod }).then(function (x) {
+            if (!x.ok) return toast(x.hata || 'Eklenemedi');
+            panelKapat();
+            toast(x.mesaj || 'Grup daveti gönderildi');
+            yukleAna();
+          });
+        });
+      });
+      document.getElementById('p-kapat').addEventListener('click', panelKapat);
+    });
+  }
+
+  // sunucu rayı düğmeleri
+  (function () {
+    var dm = document.getElementById('ray-dm');
+    if (dm) dm.addEventListener('click', function () {
+      gorunum = 'dm';
+      cizRay();
+      cizYan();
+    });
+    var se = document.getElementById('ray-sunucu-ekle');
+    if (se) se.addEventListener('click', grupPaneli);
+    var rk = document.getElementById('ray-kisiler');
+    if (rk) rk.addEventListener('click', kisilerPaneli);
+    var rd = document.getElementById('ray-davet');
+    if (rd) rd.addEventListener('click', function () { davetEklePaneli(); });
+    var ra = document.getElementById('ray-ayar');
+    if (ra) ra.addEventListener('click', function () {
+      if (ayarlarAcikMi()) ayarlariKapat(); else ayarlariAc();
+    });
+    var beni = document.querySelector('.fx-ben');
+    if (beni) beni.addEventListener('click', function (ev) {
+      if (ev.target && ev.target.id === 'ray-ayar') return;
+      if (ayarlarAcikMi()) ayarlariKapat(); else ayarlariAc();
+    });
+  })();
+
+  // üst menü
+  $('#btn-ust-menu').addEventListener('click', function () {
+    panel('<h3>Menü</h3>' +
+      '<div class="ipucu">Kimlik: <b>' + kacis(S.uid) + '</b></div>' +
+      '<div class="satir" id="p-davet"><div class="satir-orta"><div class="satir-ad">Davet kodum</div>' +
+      '<div class="satir-alt">Kopyala ve paylaş</div></div></div>' +
+      '<div class="satir" id="p-davet-ekle"><div class="satir-orta">' +
+      '<div class="satir-ad">Kişi ekle</div>' +
+      '<div class="satir-alt">Davet kodu yapıştır; mesaj isteği gönderilir</div></div></div>' +
+      '<div class="satir" id="p-ayar"><div class="satir-orta"><div class="satir-ad">Ayarlar</div>' +
+      '<div class="satir-alt">Güvenlik, veri, hesap</div></div></div>' +
+      '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
+    $('#p-kapat').addEventListener('click', panelKapat);
+    $('#p-davet').addEventListener('click', function () {
+      panel('<h3>Davet kodum</h3><div class="ipucu">Bu kodu güvendiğin kişiye gönder.</div>' +
+        '<div class="kod">' + kacis(S.davet) + '</div>' +
+        '<div class="dugme-satir"><button id="p-kopyala">Kopyala</button>' +
+        '<button class="birincil" id="p-kapat">Tamam</button></div>');
+      $('#p-kopyala').addEventListener('click', function () { kopyala(S.davet); });
+      $('#p-kapat').addEventListener('click', panelKapat);
+    });
+    $('#p-davet-ekle').addEventListener('click', davetEklePaneli);
+    $('#p-ayar').addEventListener('click', function () {
+      panelKapat();
+      ekranGoster('ana');
+      ayarlariAc();
+    });
+  });
+
+  // ------------------------------------------------------------------ arama katmanı
+  function aramaCiz(a) {
+    S.arama = a || { durum: 'yok' };
+    var kat = $('#arama-katman');
+    if (!a || a.durum === 'yok' || a.durum === 'bitti') {
+      kat.classList.add('gizli');
+      kat.classList.remove('gelen');
+      kat.classList.remove('giden');
+      if (a && a.durum === 'bitti' && a.mesaj) toast(a.mesaj);
+      return;
+    }
+    kat.classList.remove('gizli');
+    kat.classList.toggle('gelen', a.durum === 'gelen');
+    kat.classList.toggle('giden', a.durum === 'giden');
+    var ad = a.nick || a.uid || '';
+    $('#arama-avatar').textContent = bas(ad);
+    $('#arama-avatar').style.background = renk(a.uid || ad);
+    $('#arama-ad').textContent = ad;
+    var d = 'bağlanıyor…';
+    if (a.durum === 'giden') d = a.video ? 'Görüntülü arıyor…' : 'Çalıyor…';
+    if (a.durum === 'gelen') d = a.video ? 'Gelen görüntülü arama' : 'Gelen arama';
+    if (a.durum === 'bagli') {
+      var s = Number(a.sure) || 0;
+      d = ('0' + Math.floor(s / 60)).slice(-2) + ':' + ('0' + (s % 60)).slice(-2);
+      if (a.mesaj) d += ' · ' + a.mesaj;
+    }
+    $('#arama-durum').textContent = d;
+    $('#arama-not').textContent = a.video
+      ? 'Uçtan uca şifreli · görüntü + ses'
+      : 'Uçtan uca şifreli · eşten eşe';
+    // Durum her zaman sunucudan (Java) gelir: yeni arama başlarken eski "Sessiz" kalmaz.
+    if (typeof a.mikrofon === 'boolean') S.mikrofonKapali = !a.mikrofon;
+    if (typeof a.kamera === 'boolean') S.kameraAcik = a.kamera;
+    if (typeof a.hoparlor === 'boolean') S.hoparlor = a.hoparlor;
+    $('#btn-kamera').classList.toggle('gizli', !a.video);
+    $('#btn-kamera').classList.toggle('secili', !!S.kameraAcik);
+    $('#btn-kamera').innerHTML = S.kameraAcik ? '📹<span>Kamera</span>' : '📷<span>Kapalı</span>';
+    $('#btn-sessiz').classList.toggle('secili', !!S.mikrofonKapali);
+    $('#btn-sessiz').innerHTML = S.mikrofonKapali ? '🔇<span>Sessiz</span>' : '🎙<span>Mikrofon</span>';
+    $('#btn-hoparlor').classList.toggle('secili', !!S.hoparlor);
+    $('#btn-hoparlor').innerHTML = S.hoparlor ? '🔊<span>Hoparlör</span>' : '📞<span>Kulaklık</span>';
+  }
+
+  /** Kabul: izin eksikse istenir, sonra tekrar denenir. Red yalnız kullanıcı reddederse. */
+  function aramaKabul() {
+    var v = !!(S.arama && S.arama.video);
+    cagir('aramaYanitla', { kabul: true }).then(function (r) {
+      if (r.ok) {
+        S.arama.durum = 'bagli';
+        aramaCiz(S.arama);
+        return;
+      }
+      if (r.hata === 'MIKROFON_IZNI' || r.hata === 'KAMERA_IZNI') {
+        toast('İzin isteniyor…');
+        cagir('aramaIzinIste', { video: v }).then(function () {
+          setTimeout(function () {
+            cagir('aramaYanitla', { kabul: true }).then(function (r2) {
+              if (r2.ok) {
+                S.arama.durum = 'bagli';
+                aramaCiz(S.arama);
+              } else {
+                toast(r2.hata === 'MIKROFON_IZNI' ? 'Mikrofon izni verilmedi'
+                  : (r2.hata || 'Kabul edilemedi'));
+              }
+            });
+          }, 700);
+        });
+        return;
+      }
+      toast(r.hata || 'Kabul edilemedi');
+    });
+  }
+
+  $('#btn-kapat').addEventListener('click', function () {
+    cagir('aramaBitir').then(function () { aramaCiz({ durum: 'yok' }); });
+  });
+  $('#btn-reddet').addEventListener('click', function () {
+    if (S.arama && S.arama.durum === 'gelen') {
+      cagir('aramaYanitla', { kabul: false }).then(function () { aramaCiz({ durum: 'yok' }); });
+    } else {
+      cagir('aramaBitir').then(function () { aramaCiz({ durum: 'yok' }); });
+    }
+  });
+  $('#btn-yanitla').addEventListener('click', function () {
+    if (S.arama && S.arama.durum === 'gelen') aramaKabul();
+  });
+  $('#btn-sessiz').addEventListener('click', function () {
+    if (!S.arama || S.arama.durum === 'yok') return;
+    S.mikrofonKapali = !S.mikrofonKapali;
+    cagir('mikrofon', { acik: !S.mikrofonKapali });
+    this.classList.toggle('secili', S.mikrofonKapali);
+    this.innerHTML = S.mikrofonKapali ? '🔇<span>Sessiz</span>' : '🎙<span>Mikrofon</span>';
+  });
+  $('#btn-kamera').addEventListener('click', function () {
+    if (!S.arama || S.arama.durum === 'yok') return;
+    S.kameraAcik = !S.kameraAcik;
+    cagir('kamera', { acik: S.kameraAcik });
+    this.classList.toggle('secili', S.kameraAcik);
+    this.innerHTML = S.kameraAcik ? '📹<span>Kamera</span>' : '📷<span>Kapalı</span>';
+  });
+  $('#btn-hoparlor').addEventListener('click', function () {
+    if (!S.arama || S.arama.durum === 'yok') return;
+    S.hoparlor = !S.hoparlor;
+    cagir('hoparlor', { acik: S.hoparlor });
+    this.classList.toggle('secili', S.hoparlor);
+    this.innerHTML = S.hoparlor ? '🔊<span>Hoparlör</span>' : '📞<span>Kulaklık</span>';
+  });
+
+  // ------------------------------------------------------------------ olaylar
+  window.__olay = function (paket) {
+    if (!paket || !paket.olay) return;
+    var o = paket.olay, v = paket.veri;
+    if (o === 'giris') {
+      if (v && v.acik) girisSonrasi(v);
+    } else if (o === 'kilit') {
+      ekranGoster('giris');
+    } else if (o === 'yenile') {
+      if (!$('#ekran-ana').classList.contains('gizli')) yukleAna();
+    } else if (o === 'mesaj') {
+      if (v && v.sohbet === S.sohbet && (v.kanal || '') === (S.kanal || '')) {
+        var varMi = false;
+        for (var i = 0; i < S.mesajlar.length; i++) if (S.mesajlar[i].id === v.id) varMi = true;
+        if (!varMi) {
+          S.mesajlar.push(v);
+          cizMesajlar();
+          altaKaydir();
+        }
+      }
+      if (!$('#ekran-ana').classList.contains('gizli')) yukleAna();
+      if (v && v.yon === 'gelen' && v.sohbet === S.sohbet) {
+        cagir('okundu', { a: S.sohbet, b: S.kanal });
+      }
+    } else if (o === 'mesajDurum') {
+      for (var j = 0; j < S.mesajlar.length; j++) {
+        if (S.mesajlar[j].id === v.id) { S.mesajlar[j].durum = v.durum; cizMesajlar(); }
+      }
+    } else if (o === 'okunduHepsi') {
+      mesajlariYukle(false);
+    } else if (o === 'durum') {
+      if (Array.isArray(v)) {
+        S.cevrimici = {};
+        v.forEach(function (x) { S.cevrimici[x.uid] = !!x.cevrimici; });
+      }
+      guncelleSohbetDurum();
+      cizUst();
+    } else if (o === 'yaziyor') {
+      if (v && v.sohbet === S.sohbet) {
+        var y = $('#yaziyor');
+        y.textContent = (v.nick || '') + ' yazıyor…';
+        y.classList.toggle('gizli', !v.on);
+        if (v.on) { clearTimeout(S.yazZaman); S.yazZaman = setTimeout(function () { y.classList.add('gizli'); }, 4000); }
+      }
+    } else if (o === 'ilerleme') {
+      if (v) {
+        S.yuzdeler[v.dosya] = v.yuzde;
+        cizMesajlar();
+      }
+    } else if (o === 'arama') {
+      aramaCiz(v);
+      if (v && v.durum === 'gelen') toast((v.nick || '') + ' arıyor');
+    } else if (o === 'aramaEkran') {
+      cagir('aramaDurum').then(function (r) {
+        if (r && r.arama && r.arama.durum && r.arama.durum !== 'yok') aramaCiz(r.arama);
+      });
+    } else if (o === 'tor') {
+      S.tor = v || {};
+      S.tor.adres = (v && v.onion) ? (v.onion + ':' + ((S.agPort) || 47111)) : (v.adres || '');
+      if (v && v.adres) S.tor.adres = v.adres;
+      if (ayarlarAcikMi()) ayarlariCiz();
+      yukleAna();
+    } else if (o === 'istek') {
+      toast(String(v || 'Yeni istek'));
+      yukleAna();
+    } else if (o === 'toast') {
+      toast(String(v || ''));
+    } else if (o === 'guncelleme') {
+      if (v && v.durum === 'indiriliyor') {
+        var gy = document.getElementById('gunc-yuzde');
+        if (gy) gy.textContent = 'İndiriliyor… ' + (v.yuzde >= 0 ? v.yuzde + '%' : '');
+        return;
+      }
+      if (v && v.ok === false && v.guncel === false) {
+        S.guncelleme = v;
+        guncellemeEkrani(v);
+      } else if (v && v.ok) {
+        S.guncelleme = v;
+        if (v.guncel === false) guncellemeEkrani(v);
+      }
+    } else if (o === 'hata') {
+      toast(String(v || 'Hata'));
+    } else if (o === 'qr') {
+      qrSeritKapat();
+      cagir('qrDurdur');
+      davetEklePaneli(String(v || ''));
+      toast('QR okundu — isteği onayla');
+    } else if (o === 'qrHata') {
+      qrSeritKapat();
+      toast(String(v || 'QR okunamadı'));
+    } else if (o === 'izin') {
+      var m = String(v || '');
+      if (m.indexOf('qr-kamera-verildi') === 0) {
+        if (qrBekliyor) {
+          qrBekliyor = false;
+          cagir('qrBaslat').then(function (r) {
+            if (r && r.ok) qrSeritGoster();
+            else toast((r && r.hata) || 'QR okuyucu açılamadı');
+          });
+        }
+      } else if (m.indexOf('qr-kamera-yok') === 0) {
+        qrBekliyor = false;
+        toast('Kamera izni verilmedi');
+      } else if (m.indexOf('mikrofon-verildi') === 0) {
+        var videoIste = S.arama && S.arama.durum === 'gelen' ? !!S.arama.video : S.bekleyenVideo;
+        if (S.arama && S.arama.durum === 'gelen') {
+          aramaKabul();
+        } else if (videoIste) {
+          cagir('goruntuluArama', { a: S.sohbet }).then(function (r) {
+            if (!r.ok) toast(r.hata || 'Arama başlatılamadı');
+          });
+        }
+      } else {
+        toast('Mikrofon izni verilmedi');
+      }
+    } else if (o === 'ac') {
+      if (v && v.sohbet) sohbetAc(v.sohbet, '');
+    }
+  };
+
+  // ------------------------------------------------------------------ geri tuşu
+  window.__geri = function () {
+    if (document.getElementById('qr-serit')) { cagir('qrDurdur'); qrSeritKapat(); return true; }
+    if (ayarlarAcikMi()) { ayarlariKapat(); return true; }
+    if (!$('#katman').classList.contains('gizli')) { panelKapat(); return true; }
+    if (!$('#arama-katman').classList.contains('gizli')) {
+      cagir('aramaBitir'); aramaCiz({ durum: 'yok' }); return true;
+    }
+    if (!$('#ekran-sohbet').classList.contains('gizli')) {
+      ekranGoster('ana');
+      S.sohbet = null;
+      yukleAna();
+      return true;
+    }
+    return false;
+  };
+
+  // ------------------------------------------------------------------ açılış
+  function girisEkrani(r) {
+    ekranGoster('giris');
+    if (r && r.kurulu) {
+      var btn = document.querySelector('#giris-sekme button[data-sekme=mevcut]');
+      if (btn) btn.click();
+      if (r.hesapNo || r.kullanici) {
+        var ip = $('#m-ipucu');
+        if (ip) ip.innerHTML = 'Bu cihazdaki hesap: <b>' + kacis(r.hesapNo || r.kullanici) +
+          '</b>. Aynı hesaba girmek için hesap anahtarını yaz; başka bir cihazdan gelen anahtar ' +
+          'yeni bir hesap açar.';
+      }
+    }
+  }
+
+  function acilis() {
+    cagir('durum').then(function (r) {
+      S.oto = !!(r && r.oto);
+      if (r && r.acik) {
+        girisSonrasi(r);
+        return;
+      }
+      // Uygulama kapandığında oturum korunur: saklanan anahtarla sessiz giriş
+      if (r && r.kurulu && r.oto) {
+        cagir('otoGiris').then(function (r2) {
+          if (r2 && r2.ok) girisSonrasi(r2);
+          else girisEkrani(r);
+        });
+        return;
+      }
+      girisEkrani(r);
+    });
+    // arama durumu geri yüklemesi
+    cagir('aramaDurum').then(function (r) {
+      if (r && r.arama && r.arama.durum && r.arama.durum !== 'yok') aramaCiz(r.arama);
+    });
+    // hafif döngü: ana ekranda listeleri tazele
+    setInterval(function () {
+      if (!$('#ekran-ana').classList.contains('gizli') && S.hazir) {
+        cagir('kisiler').then(function (r) {
+          if (!r || !r.liste) return;
+          S.kisiler = r.liste;
+          S.esler = r.esler || S.esler;
+          S.cevrimici = r.cevrimici || S.cevrimici;
+          cizUst();
+        });
+      }
+      if (S.arama && S.arama.durum === 'bagli') {
+        S.arama.sure = (S.arama.sure || 0) + 1;
+        var d = ('0' + Math.floor(S.arama.sure / 60)).slice(-2) + ':' +
+          ('0' + (S.arama.sure % 60)).slice(-2);
+        $('#arama-durum').textContent = d;
+      }
+    }, 4000);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', acilis);
+  } else {
+    acilis();
+  }
+})();

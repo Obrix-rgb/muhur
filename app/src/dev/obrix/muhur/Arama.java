@@ -1,0 +1,488 @@
+package dev.obrix.muhur;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.AudioTrack;
+import android.media.MediaRecorder;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Uçtan uca şifreli sesli / görüntülü arama.
+ *
+ * Sinyalleşme (davet, anahtar, aday adresler) Tor üzerinden şifreli TCP ile yapılır.
+ * Ses ve görüntü ise Tor'dan GEÇMEZ: doğrudan internet (UDP, eşten eşe) üzerinden akar,
+ * her paket ayrıca AES-256-GCM ile şifrelenir. Arada sunucu/STUN/TURN yoktur.
+ */
+public final class Arama {
+    private static Arama ORNEK;
+
+    public static synchronized Arama al(Context c, Cekirdek cek) {
+        if (ORNEK == null) ORNEK = new Arama(c.getApplicationContext(), cek);
+        else ORNEK.cek = cek;
+        return ORNEK;
+    }
+
+    public static boolean var() {
+        return ORNEK != null;
+    }
+
+    private static final int HIZ = 16000;
+    private static final int ORNEK_SAYISI = 320; // 20 ms
+
+    private final Context ctx;
+    private Cekirdek cek;
+
+    private volatile String durum = "yok"; // yok | giden | gelen | bagli
+    private volatile boolean video;
+    private String esUid, esNick, cagriId;
+    private byte[] anahtar;
+    private Medya medya;
+    private volatile boolean calisiyor;
+    private volatile boolean mikrofonAcik = true;
+    private volatile boolean kameraAcik = true;
+    private volatile boolean hoparlorAcik = true;
+    private volatile long baslangic;
+    private Thread gonderParcasi;
+    private AudioRecord kayit;
+    private AudioTrack calma;
+
+    private Arama(Context c, Cekirdek cek) {
+        this.ctx = c;
+        this.cek = cek;
+    }
+
+    public String durum() {
+        return durum;
+    }
+
+    public Map<String, Object> ozet() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("durum", durum);
+        m.put("uid", esUid);
+        m.put("nick", esNick);
+        m.put("video", video);
+        m.put("mikrofon", mikrofonAcik);
+        m.put("kamera", kameraAcik);
+        m.put("hoparlor", hoparlorAcik);
+        m.put("dogrudan", medya != null && medya.bagli());
+        m.put("sure", baslangic == 0 ? 0 : (System.currentTimeMillis() - baslangic) / 1000);
+        return m;
+    }
+
+    private void olay(String d, String ek) {
+        Map<String, Object> m = ozet();
+        m.put("durum", d);
+        if (ek != null) m.put("mesaj", ek);
+        cek.olay("arama", m);
+    }
+
+    // ---------------- arama başlatma ----------------
+    public synchronized Map<String, Object> baslat(String sohbetUid, boolean videoIste) {
+        if (!"yok".equals(durum)) return Cekirdek.hata("Zaten bir arama var");
+        if (cek.ag == null) return Cekirdek.hata("Ağ hazır değil");
+        // Yeni arama: önceki aramadan kalan mikrofon/kamera/hoparlör durumu taşınmaz
+        mikrofonAcik = true;
+        kameraAcik = true;
+        hoparlorAcik = true;
+        if (!Izinler.mikrofonVar(ctx)) return Cekirdek.hata("MIKROFON_IZNI");
+        if (videoIste && !Izinler.kameraVar(ctx)) return Cekirdek.hata("KAMERA_IZNI");
+        anahtar = Kripto.rastgele(32);
+        try {
+            medya = new Medya(anahtar, medyaDinleyici);
+        } catch (Exception e) {
+            return Cekirdek.hata("UDP açılamadı: " + e.getMessage());
+        }
+        // Dış adresimizi öğren (STUN yalnız adres yansıtır; veri oradan geçmez)
+        try {
+            medya.stunKesfet(1600);
+        } catch (Exception ignored) {
+        }
+        medya.basla();
+        cagriId = UUID.randomUUID().toString();
+        esUid = sohbetUid;
+        Map<String, Object> arkadas = cek.depo.kisiOku(sohbetUid);
+        esNick = arkadas == null ? sohbetUid : String.valueOf(arkadas.get("nick"));
+        video = videoIste;
+        durum = "giden";
+        baslangic = System.currentTimeMillis();
+        boolean gitti = cek.ag.gonder(sohbetUid, Json.nesne("t", "arama", "id", cagriId,
+                "anahtar", Kripto.b64(anahtar), "video", video,
+                "adaylar", medya.yerelAdaylar(),
+                "nick", cek.kimlik.nick, "uid", cek.kimlik.uid));
+        if (!gitti) {
+            bitir("Bağlantı kurulamadı");
+            return Cekirdek.hata("Karşı tarafa ulaşılamadı (Tor hazır mı?)");
+        }
+        olay("giden", video ? "Görüntülü arıyor…" : "Çalıyor…");
+        new Thread(() -> {
+            try {
+                Thread.sleep(60000);
+            } catch (InterruptedException ignored) {
+            }
+            if ("giden".equals(durum)) bitir("Yanıt yok");
+        }).start();
+        Map<String, Object> m = Cekirdek.basarili("");
+        m.put("cagri", cagriId);
+        return m;
+    }
+
+    // ---------------- sinyalleşme (Tor üzerinden) ----------------
+    public synchronized void sinyal(String uid, String nick, Map<String, Object> m) {
+        String t = Json.al(m, "t", "");
+        String id = Json.al(m, "id", "");
+        switch (t) {
+            case "arama": {
+                if (id.equals(cagriId)) return; // aynı davet iki kez geldi
+                if (!"yok".equals(durum)) {
+                    cek.ag.gonder(uid, Json.nesne("t", "arama_red", "id", id, "sebep", "mesgul"));
+                    return;
+                }
+                anahtar = Kripto.b64c(Json.al(m, "anahtar", ""));
+                if (anahtar == null || anahtar.length != 32) return;
+                cagriId = id;
+                esUid = uid;
+                esNick = nick == null || nick.isEmpty() ? uid : nick;
+                video = Json.alBool(m, "video", false);
+                List<String> adaylar = new ArrayList<>();
+                for (Object o : Json.alDizi(m, "adaylar")) adaylar.add(String.valueOf(o));
+                cekirdekAdaylari = adaylar;
+                mikrofonAcik = true;
+                kameraAcik = true;
+                hoparlorAcik = true;
+                durum = "gelen";
+                olay("gelen", esNick + (video ? " görüntülü arıyor" : " arıyor"));
+                Bildirim.arama(ctx, esNick, cagriId);
+                break;
+            }
+            case "arama_kabul": {
+                if (!"giden".equals(durum) || !id.equals(cagriId)) return;
+                if (medya != null) medya.uzakAdaylar(adayListesi(m));
+                durum = "bagli";
+                olay("bagli", medya != null && medya.bagli() ? null : "Bağlantı kuruluyor…");
+                Bildirim.aramaIptal(ctx);
+                sesiBasla();
+                dogrudanBekci();
+                break;
+            }
+            case "arama_red": {
+                if (id.equals(cagriId) && !"bagli".equals(durum)) bitir("Reddedildi");
+                break;
+            }
+            case "arama_bitir": {
+                if (id.equals(cagriId)) bitir("Karşı taraf kapattı");
+                break;
+            }
+            case "kamera": {
+                if (id.equals(cagriId)) olay("bagli", Json.alBool(m, "on", true)
+                        ? "Karşı taraf kamerayı açtı" : "Karşı taraf kamerayı kapattı");
+                break;
+            }
+            default:
+        }
+    }
+
+    private List<String> cekirdekAdaylari = new ArrayList<>();
+
+    private static List<String> adayListesi(Map<String, Object> m) {
+        List<String> l = new ArrayList<>();
+        for (Object o : Json.alDizi(m, "adaylar")) l.add(String.valueOf(o));
+        return l;
+    }
+
+    public synchronized Map<String, Object> yanitla(boolean kabul) {
+        if (!"gelen".equals(durum)) return Cekirdek.hata("Bekleyen arama yok");
+        if (!kabul) {
+            Bildirim.aramaIptal(ctx);
+            cek.ag.gonder(esUid, Json.nesne("t", "arama_red", "id", cagriId, "sebep", "red"));
+            bitir("Reddedildi");
+            return Cekirdek.basarili("");
+        }
+        if (!Izinler.mikrofonVar(ctx)) return Cekirdek.hata("MIKROFON_IZNI");
+        if (video && !Izinler.kameraVar(ctx)) return Cekirdek.hata("KAMERA_IZNI");
+        Bildirim.aramaIptal(ctx);
+        try {
+            medya = new Medya(anahtar, medyaDinleyici);
+            medya.uzakAdaylar(cekirdekAdaylari);
+            try {
+                medya.stunKesfet(1400);
+            } catch (Exception ignored) {
+            }
+            medya.basla();
+        } catch (Exception e) {
+            cek.ag.gonder(esUid, Json.nesne("t", "arama_red", "id", cagriId, "sebep", "udp"));
+            bitir("UDP açılamadı");
+            return Cekirdek.hata("UDP açılamadı");
+        }
+        cek.ag.gonder(esUid, Json.nesne("t", "arama_kabul", "id", cagriId,
+                "adaylar", medya.yerelAdaylar()));
+        durum = "bagli";
+        olay("bagli", "Doğrudan bağlantı kuruluyor…");
+        sesiBasla();
+        dogrudanBekci();
+        return Cekirdek.basarili("");
+    }
+
+    /**
+     * Aramanın "bağlı" sayılması için iki cihazın UDP üzerinden birbirine ulaşması gerekir.
+     * 20 saniye içinde doğrudan bağlantı kurulamazsa (iki taraf da simetrik NAT arkasında
+     * olabilir) aramayı temiz şekilde bitir — kullanıcı boşuna beklemesin.
+     */
+    private void dogrudanBekci() {
+        Thread t = new Thread(() -> {
+            long bitis = System.currentTimeMillis() + 20000;
+            while (System.currentTimeMillis() < bitis) {
+                if (!"bagli".equals(durum)) return;
+                Medya m = medya;
+                if (m != null && m.bagli()) return;
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+            if ("bagli".equals(durum)) {
+                bitir("Doğrudan bağlantı kurulamadı (NAT). Aynı ağda ya da IPv6 ile deneyin");
+            }
+        }, "arama-bekci");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public void mikrofon(boolean acik) {
+        mikrofonAcik = acik;
+        olay(durum, null);
+    }
+
+    /** Hoparlör (true) / kulaklık (false) — AudioManager yönlendirmesini değiştirir. */
+    public void hoparlor(boolean acik) {
+        hoparlorAcik = acik;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) am.setSpeakerphoneOn(acik);
+        } catch (Exception ignored) {
+        }
+        olay(durum, null);
+    }
+
+    public void kamera(boolean acik) {
+        kameraAcik = acik;
+        if (acik) kameraBasla();
+        else Kamera.durdur();
+        if (cek.ag != null && esUid != null && cagriId != null) {
+            cek.ag.gonder(esUid, Json.nesne("t", "kamera", "id", cagriId, "on", acik));
+        }
+        olay(durum, acik ? "Kamera açık" : "Kamera kapalı");
+    }
+
+    public boolean mikrofonAcik() {
+        return mikrofonAcik;
+    }
+
+    // ---------------- medya köprüsü ----------------
+    private final Medya.Dinleyici medyaDinleyici = new Medya.Dinleyici() {
+        @Override
+        public void baglandi(String uzakAdres) {
+            if ("bagli".equals(durum)) olay("bagli", "Doğrudan bağlantı kuruldu");
+        }
+
+        @Override
+        public void ses(byte[] pcm16) {
+            if (calma != null) {
+                try {
+                    AudioTrack t = calma;
+                    if (t != null) {
+                        // bloklamayan yazım: tampon dolarsa bu paketi atla, alım döngüsü durmasın
+                        t.write(pcm16, 0, pcm16.length, AudioTrack.WRITE_NON_BLOCKING);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        @Override
+        public void kare(byte[] jpeg) {
+            Bitmap bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+            if (bmp != null) {
+                if (!video) {
+                    video = true;
+                    olay(durum, "Karşı taraf video gönderiyor");
+                }
+                Goruntu.kare(bmp);
+            }
+        }
+
+        @Override
+        public void kapandi() {
+        }
+    };
+
+    // ---------------- ses ----------------
+    private void sesiBasla() {
+        baslangic = System.currentTimeMillis();
+        calisiyor = true;
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        try {
+            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            am.setSpeakerphoneOn(hoparlorAcik);
+        } catch (Exception ignored) {
+        }
+        int tampon = AudioRecord.getMinBufferSize(HIZ, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT);
+        int boyut = Math.max(tampon, ORNEK_SAYISI * 2 * 4);
+        try {
+            AudioRecord aday = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, HIZ,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, boyut);
+            if (aday.getState() != AudioRecord.STATE_INITIALIZED) {
+                try {
+                    aday.release();
+                } catch (Exception ignored) {
+                }
+                aday = new AudioRecord(MediaRecorder.AudioSource.MIC, HIZ,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, boyut);
+            }
+            kayit = aday;
+            kayit.startRecording();
+        } catch (Exception e) {
+            bitir("Mikrofon açılamadı");
+            return;
+        }
+        try {
+            calma = new AudioTrack(AudioManager.STREAM_VOICE_CALL, HIZ,
+                    AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    Math.max(tampon, ORNEK_SAYISI * 2 * 6), AudioTrack.MODE_STREAM);
+            calma.play();
+        } catch (Exception e) {
+            try {
+                calma = new AudioTrack(AudioManager.STREAM_MUSIC, HIZ,
+                        AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                        Math.max(tampon, ORNEK_SAYISI * 2 * 6), AudioTrack.MODE_STREAM);
+                calma.play();
+            } catch (Exception e2) {
+                bitir("Hoparlör açılamadı");
+                return;
+            }
+        }
+        gonderParcasi = new Thread(this::sesGonderDongusu, "arama-ses");
+        gonderParcasi.setDaemon(true);
+        gonderParcasi.start();
+        if (video && kameraAcik) kameraBasla();
+    }
+
+    private void kameraBasla() {
+        if (!video || !kameraAcik || !Izinler.kameraVar(ctx)) return;
+        Kamera.basla(ctx, jpeg -> {
+            Medya m = medya;
+            if (m != null && calisiyor) m.gonderKare(jpeg);
+        });
+        // Kamera açılamadıysa kullanıcı sessizce "görüntü yok" görmesin: nedeni yaz.
+        new Thread(() -> {
+            try {
+                Thread.sleep(1800);
+            } catch (InterruptedException e) {
+                return;
+            }
+            if ("bagli".equals(durum) && video && kameraAcik && !Kamera.acik()) {
+                String h = Kamera.sonHata();
+                olay(durum, h == null || h.isEmpty() ? "Kamera açılamadı" : h);
+            }
+        }, "arama-kamera-den").start();
+    }
+
+    private void sesGonderDongusu() {
+        short[] tampon = new short[ORNEK_SAYISI];
+        byte[] sessiz = new byte[ORNEK_SAYISI * 2];
+        while (calisiyor) {
+            int okunan = 0;
+            if (mikrofonAcik && kayit != null) {
+                try {
+                    okunan = kayit.read(tampon, 0, ORNEK_SAYISI);
+                } catch (Exception e) {
+                    okunan = 0;
+                }
+            }
+            byte[] ham;
+            if (okunan <= 0) {
+                ham = sessiz;
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            } else {
+                ham = new byte[okunan * 2];
+                for (int i = 0; i < okunan; i++) {
+                    ham[i * 2] = (byte) (tampon[i] & 0xFF);
+                    ham[i * 2 + 1] = (byte) ((tampon[i] >> 8) & 0xFF);
+                }
+            }
+            Medya m = medya;
+            if (m != null) m.gonderSes(ham);
+        }
+    }
+
+    // ---------------- bitirme ----------------
+    public synchronized void bitir(String sebep) {
+        boolean vardi = !"yok".equals(durum);
+        durum = "yok";
+        calisiyor = false;
+        if (vardi && cek.ag != null && esUid != null && cagriId != null) {
+            cek.ag.gonder(esUid, Json.nesne("t", "arama_bitir", "id", cagriId));
+        }
+        try {
+            if (kayit != null) {
+                kayit.stop();
+                kayit.release();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            if (calma != null) {
+                calma.stop();
+                calma.release();
+            }
+        } catch (Exception ignored) {
+        }
+        kayit = null;
+        calma = null;
+        Kamera.durdur();
+        Goruntu.kapat();
+        if (medya != null) {
+            try {
+                medya.durdur();
+            } catch (Exception ignored) {
+            }
+        }
+        medya = null;
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        try {
+            am.setMode(AudioManager.MODE_NORMAL);
+            am.setSpeakerphoneOn(false);
+        } catch (Exception ignored) {
+        }
+        Bildirim.aramaIptal(ctx);
+        if (vardi) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("durum", "bitti");
+            m.put("mesaj", sebep);
+            m.put("sure", baslangic == 0 ? 0 : (System.currentTimeMillis() - baslangic) / 1000);
+            cek.olay("arama", m);
+        }
+        baslangic = 0;
+        esUid = null;
+        cagriId = null;
+        video = false;
+        mikrofonAcik = true;
+        kameraAcik = true;
+        hoparlorAcik = true;
+        cekirdekAdaylari = new ArrayList<>();
+    }
+}

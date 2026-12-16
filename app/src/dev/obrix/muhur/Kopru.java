@@ -1,0 +1,240 @@
+package dev.obrix.muhur;
+
+import android.webkit.JavascriptInterface;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * WebView <-> Java köprüsü:
+ *   Android.cagir(metot, argsJson, cbId)  ->  window.__cevap(cbId, sonuc)
+ * Java olayları: window.__olay({olay:"...", veri:...})
+ */
+public final class Kopru {
+    public interface Yuva {
+        void jsCalistir(String kod);
+    }
+
+    private final Cekirdek cek;
+    private final Yuva yuva;
+    private final ExecutorService havuz = Executors.newFixedThreadPool(4);
+
+    public Kopru(Cekirdek cek, Yuva yuva) {
+        this.cek = cek;
+        this.yuva = yuva;
+    }
+
+    @JavascriptInterface
+    public void cagir(String metot, String argsJson, String cbId) {
+        havuz.execute(() -> {
+            Map<String, Object> sonuc;
+            try {
+                sonuc = isle(metot, Json.nesneOku(argsJson));
+            } catch (Exception e) {
+                sonuc = Cekirdek.hata(e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+            cevap(cbId, sonuc);
+        });
+    }
+
+    public void cevap(String cbId, Map<String, Object> sonuc) {
+        yuva.jsCalistir("window.__cevap(" + Json.yaz(cbId) + "," + Json.yaz(sonuc) + ")");
+    }
+
+    public void olay(String ad, Object veri) {
+        yuva.jsCalistir("window.__olay(" + Json.yaz(Json.nesne("olay", ad, "veri", veri)) + ")");
+    }
+
+    private Map<String, Object> isle(String metot, Map<String, Object> a) {
+        String s1 = Json.al(a, "a", "");
+        String s2 = Json.al(a, "b", "");
+        String s3 = Json.al(a, "c", "");
+        switch (metot) {
+            case "durum":
+                return cek.hesapDurumu();
+            case "kayit":
+                return cek.hesapOlustur(s1);
+            case "giris":
+                return cek.giris(s1, s2);
+            case "anahtarGoster":
+                return cek.anahtarGoster();
+            case "hesapDogrula":
+                return cek.hesapDogrula(s1, s2);
+            case "kilit":
+                cek.cikisYap();
+                return Cekirdek.basarili("");
+            case "hesabiSil":
+                return cek.hesabiSil(s1);
+            case "genel":
+                return cek.genelDurum();
+            case "sohbetler": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("liste", cek.depo.sohbetler());
+                return m;
+            }
+            case "kisiler": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("liste", cek.depo.kisiler());
+                m.put("cevrimici", cevrimici());
+                return m;
+            }
+            case "mesajlar": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("liste", cek.depo.mesajlar(s1, s2,
+                        (int) Json.alSayi(a, "limit", 80), (int) Json.alSayi(a, "offset", 0)));
+                m.put("kanallar", cek.depo.kanallar(s1));
+                return m;
+            }
+            case "gonder":
+                return cek.mesajGonder(s1, s2, s3);
+            case "okundu":
+                return cek.okundu(s1, s2);
+            case "yaziyor":
+                cek.yaziyorBildir(s1, s2, Json.alBool(a, "on", false));
+                return Cekirdek.basarili("");
+            case "kisiEkle":
+                return cek.kisiEkle(s1);
+            case "sohbetAc": {
+                Map<String, Object> k = cek.depo.kisiOku(s1);
+                if (k == null) return Cekirdek.hata("Kişi bulunamadı");
+                cek.depo.sohbetGaranti(s1, "birey", String.valueOf(k.get("nick")), s1);
+                return Cekirdek.basarili("");
+            }
+            case "grupOlustur": {
+                List<String> uyeler = new ArrayList<>();
+                for (Object o : Json.alDizi(a, "uyeler")) uyeler.add(String.valueOf(o));
+                return cek.grupOlustur(s1, uyeler);
+            }
+            case "grupUyeDavet":
+                return cek.grupUyeDavet(s1, s2);
+            case "grupDavetKodla":
+                return cek.grupDavetKodla(s1, s2);
+            case "grupUyeler":
+                return cek.grupUyeler(s1);
+            case "kanalEkle":
+                return cek.kanalEkle(s1, s2);
+            case "kanalSil": {
+                cek.depo.kanalSil(s1);
+                cek.yenile();
+                return Cekirdek.basarili("Kanal silindi");
+            }
+            case "kanallar": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("liste", cek.depo.kanallar(s1));
+                return m;
+            }
+            case "sohbetSil":
+                return cek.sohbetSil(s1);
+            case "sohbetTamSil":
+                return cek.sohbetTamSil(s1);
+            case "kisiSil":
+                return cek.kisiSil(s1);
+            case "istekler": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("liste", cek.istekler());
+                return m;
+            }
+            case "istekKabul":
+                return cek.istekKabul(s1);
+            case "istekRed":
+                return cek.istekRed(s1);
+            case "davet":
+                return Cekirdek.basarili(cek.davetKodu());
+            case "davetCoz":
+                return cek.davetCoz(s1);
+            case "arama":
+                return cek.aramaBaslat(s1);
+            case "goruntuluArama":
+                return cek.goruntuluArama(s1);
+            case "aramaIzinIste":
+                MainActivity.izinIsteArama(Json.alBool(a, "video", false));
+                return Cekirdek.basarili("");
+            case "aramaYanitla":
+                return Arama.al(cek.ctx, cek).yanitla(Json.alBool(a, "kabul", true));
+            case "aramaBitir":
+                Arama.al(cek.ctx, cek).bitir("Kapatıldı");
+                return Cekirdek.basarili("");
+            case "mikrofon":
+                Arama.al(cek.ctx, cek).mikrofon(Json.alBool(a, "acik", true));
+                return Cekirdek.basarili("");
+            case "kamera":
+                Arama.al(cek.ctx, cek).kamera(Json.alBool(a, "acik", true));
+                return Cekirdek.basarili("");
+            case "hoparlor":
+                Arama.al(cek.ctx, cek).hoparlor(Json.alBool(a, "acik", true));
+                return Cekirdek.basarili("");
+            case "aramaDurum": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("arama", Arama.var() ? Arama.al(cek.ctx, cek).ozet() : new LinkedHashMap<>());
+                return m;
+            }
+            case "gunluk": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("satirlar", cek.ag == null ? new ArrayList<>() : cek.ag.gunluk());
+                return m;
+            }
+            case "medyaTemizle":
+                return cek.medyaTemizle();
+            case "ayarOku": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("deger", cek.depo.ayar(s1, s2));
+                return m;
+            }
+            case "ayarYaz":
+                cek.depo.ayarYaz(s1, s2);
+                return Cekirdek.basarili("");
+            case "dosyaSec":
+                MainActivity.dosyaSeciciBaslat(s1, s2);
+                return Cekirdek.basarili("");
+            case "izinIste":
+                MainActivity.izinIsteMikrofon();
+                return Cekirdek.basarili("");
+            case "torBaslat":
+                return cek.torBaslat();
+            case "torDurdur":
+                return cek.torDurdur();
+            case "torDurum": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("tor", cek.torDurum());
+                m.put("adres", cek.torAdresi());
+                return m;
+            }
+            case "otoGiris":
+                return cek.otomatikGiris();
+            case "otoGirisAyarla":
+                return cek.otoGiris(Json.alBool(a, "acik", true));
+            case "cikis":
+                return cek.cikisYap();
+            case "guncellemeKontrol":
+                return cek.guncellemeKontrol();
+            case "guncellemeIndir":
+                return cek.guncellemeIndir(s1);
+            case "guncellemeKur":
+                return cek.guncellemeKur();
+            case "guncellemeAc":
+                return cek.guncellemeAc(s1);
+            case "qrBaslat":
+                return MainActivity.qrBaslat();
+            case "qrDurdur":
+                return MainActivity.qrDurdur();
+            case "kartPaylas":
+                return Paylas.paylas(cek.ctx, s1);
+            case "kartKaydet":
+                return Paylas.kaydet(cek.ctx, s1);
+            default:
+                return Cekirdek.hata("Bilinmeyen metot: " + metot);
+        }
+    }
+
+    private Map<String, Object> cevrimici() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (cek.ag != null) {
+            for (Ag.Es e : cek.ag.esler()) m.put(e.uid, cek.ag.cevrimici(e.uid));
+        }
+        return m;
+    }
+}
