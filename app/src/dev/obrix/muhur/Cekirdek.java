@@ -929,12 +929,19 @@ public final class Cekirdek implements Ag.Dinleyici {
             m.put("durum", "davet gönderildi");
             liste.add(m);
         }
+        // Eski sürümlerde kurulmuş gruplarda kurucu kayıtlı değil: üye panelini ilk açan
+        // (pratikte grubu kuran) kurucu olarak yazılır; sonraki açılışlarda değişmez.
+        String kurucu = grupKurucu(sohbet);
+        if (kurucu.isEmpty()) {
+            grupKurucuYaz(sohbet, kimlik.uid);
+            kurucu = kimlik.uid;
+        }
         Map<String, Object> m = basarili("");
         m.put("liste", liste);
         m.put("sayi", u.size() + 1);
         m.put("uyeler", u);
-        m.put("kurucu", grupKurucu(sohbet));
-        m.put("benKurucu", grupSahibiMi(sohbet));
+        m.put("kurucu", kurucu);
+        m.put("benKurucu", kurucu.equals(kimlik.uid));
         return m;
     }
 
