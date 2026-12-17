@@ -102,7 +102,7 @@ public final class Goruntu {
         });
     }
 
-    /** H.264 akışı başladı: TextureView görünür, JPEG görünümü temizlenir. */
+    /** H.264 akışı başladı: TextureView görünür, JPEG görünümü GİZLENİR (altındaki TextureView'ı kapatmasın). */
     public static void avcAc() {
         MainActivity a = aktivite.get();
         final TextureView tv = avc.get();
@@ -111,8 +111,11 @@ public final class Goruntu {
         a.runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (u != null) {
+                    u.temizle();
+                    if (u.getVisibility() != View.GONE) u.setVisibility(View.GONE);
+                }
                 if (tv != null && tv.getVisibility() != View.VISIBLE) tv.setVisibility(View.VISIBLE);
-                if (u != null) u.temizle();
             }
         });
     }

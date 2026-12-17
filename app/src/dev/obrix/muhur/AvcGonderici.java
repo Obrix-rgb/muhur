@@ -34,6 +34,48 @@ public final class AvcGonderici {
         this.dinleyici = dinleyici;
     }
 
+    /**
+     * Donanım kodlayıcının desteklediği en iyi (w,h,fps): istenen çözünürlük/kare hızı
+     * desteklenmiyorsa fps'i (60→30) ve gerekirse çözünürlüğü (1080p→720p→480p) düşürür.
+     * @return {genislik, yukseklik, fps} ya da null (kodlayıcı yok)
+     */
+    public static int[] uygunHedef(int w, int h, int fps) {
+        try {
+            android.media.MediaCodecList liste =
+                    new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS);
+            for (android.media.MediaCodecInfo info : liste.getCodecInfos()) {
+                if (!info.isEncoder()) continue;
+                for (String tur : info.getSupportedTypes()) {
+                    if (!"video/avc".equalsIgnoreCase(tur)) continue;
+                    try {
+                        android.media.MediaCodecInfo.VideoCapabilities vc =
+                                info.getCapabilitiesForType(tur).getVideoCapabilities();
+                        int[] boyutlar = {w, h, 1280, 720, 854, 480};
+                        int[] fpsler = {fps, 60, 30, 15};
+                        int[] sonuc = new int[]{w, h, 30};
+                        for (int i = 0; i < boyutlar.length; i += 2) {
+                            int cw = boyutlar[i];
+                            int ch = boyutlar[i + 1];
+                            for (int f : fpsler) {
+                                if (f > fps) continue;
+                                try {
+                                    if (vc.areSizeAndRateSupported(cw, ch, f)) {
+                                        return new int[]{cw, ch, f};
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                        return sonuc;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     public String sonHata() {
         return hataMesaji;
     }

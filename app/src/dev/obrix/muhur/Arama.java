@@ -76,6 +76,10 @@ public final class Arama {
     private volatile long sonPip = 0;
 
     // Gelen JPEG kareleri alım iş parçacığında çözülmesin: tek "en son kare" işçisi.
+    // Tanı sayaçları (arama ekranında gösterilir): giden/gelen erişim birimi sayısı
+    private volatile long gidenAU, gelenAU, gelenJpeg;
+    private volatile String yon = "";
+
     private final ExecutorService kareHavuzu = Executors.newSingleThreadExecutor();
     private final AtomicReference<byte[]> bekleyenKare = new AtomicReference<>();
     private final AtomicInteger bekleyenYon = new AtomicInteger(0);
@@ -137,6 +141,11 @@ public final class Arama {
         m.put("hoparlor", hoparlorAcik);
         m.put("dogrudan", medya != null && medya.bagli());
         m.put("sure", baslangic == 0 ? 0 : (System.currentTimeMillis() - baslangic) / 1000);
+        m.put("giden", gidenAU);
+        m.put("gelen", gelenAU);
+        m.put("kodlayici", avcGonderici != null);
+        m.put("cozucu", cozucu != null);
+        m.put("avc", karsiAvc);
         return m;
     }
 
@@ -176,7 +185,11 @@ public final class Arama {
         esNick = arkadas == null ? sohbetUid : String.valueOf(arkadas.get("nick"));
         video = videoIste;
         durum = "giden";
-        baslangic = System.currentTimeMillis();
+        yon = "giden";
+        gidenAU = 0;
+        gelenAU = 0;
+        gelenJpeg = 0;
+        baslangic = 0; // süre ancak arama kabul edilip bağlanınca başlar
         boolean gitti = cek.ag.gonder(sohbetUid, Json.nesne("t", "arama", "id", cagriId,
                 "anahtar", Kripto.b64(anahtar), "video", video,
                 "adaylar", medya.yerelAdaylar(),
@@ -224,6 +237,11 @@ public final class Arama {
                 kameraAcik = true;
                 hoparlorAcik = true;
                 durum = "gelen";
+                yon = "gelen";
+                gidenAU = 0;
+                gelenAU = 0;
+                gelenJpeg = 0;
+                baslangic = 0;
                 olay("gelen", esNick + (video ? " görüntülü arıyor" : " arıyor"));
                 Bildirim.arama(ctx, esNick, cagriId);
                 AramaSesi.cal(ctx);
@@ -234,6 +252,7 @@ public final class Arama {
                 karsiAvc = Json.alBool(m, "avc", false);
                 if (medya != null) medya.uzakAdaylar(adayListesi(m));
                 durum = "bagli";
+                baslangic = System.currentTimeMillis();
                 olay("bagli", medya != null && medya.bagli() ? null : "Bağlantı kuruluyor…");
                 Bildirim.aramaIptal(ctx);
                 sesiBasla();
@@ -294,6 +313,7 @@ public final class Arama {
                 "avc", true,
                 "adaylar", medya.yerelAdaylar()));
         durum = "bagli";
+        baslangic = System.currentTimeMillis();
         olay("bagli", "Doğrudan bağlantı kuruluyor…");
         sesiBasla();
         dogrudanBekci();
@@ -419,6 +439,7 @@ public final class Arama {
 
         @Override
         public void kare(byte[] jpeg, int yon) {
+            gelenJpeg++;
             // Çözme işi alım döngüsünü bloklamasın; ara kareler düşsün, son kare işlensin.
             bekleyenYon.set(yon);
             bekleyenKare.set(jpeg);
@@ -427,6 +448,7 @@ public final class Arama {
 
         @Override
         public void avc(byte[] au, int yon, int w, int h, long seq, boolean idr) {
+            gelenAU++;
             if (!"bagli".equals(durum)) return;
             if (!video) {
                 video = true;
@@ -495,14 +517,14 @@ public final class Arama {
     /** H.264 bant genişliği (bit/sn): 720p30 ≈ 1,3 Mbit/s, çözünürlük ve fps'e göre ölçeklenir. */
     private static int bitrateSec(int w, int h, int fps) {
         long temel = 1_300_000L * ((long) w * h) / (1280L * 720) * fps / 30;
-        if (temel < 500_000) temel = 500_000;
-        if (temel > 5_000_000) temel = 5_000_000;
+        if (temel < 400_000) temel = 400_000;
+        if (temel > 2_500_000) temel = 2_500_000;
         return (int) temel;
     }
 
     // ---------------- ses ----------------
     private void sesiBasla() {
-        baslangic = System.currentTimeMillis();
+        if (baslangic == 0) baslangic = System.currentTimeMillis();
         calisiyor = true;
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         try {
@@ -556,6 +578,62 @@ public final class Arama {
             Goruntu.kendiGoster(kameraAcik);
         }
         if (video && kameraAcik) kameraBasla();
+        if (video) videoIzle();
+    }
+
+    /**
+     * Görüntü sağlığı izleyicisi: H.264 kare üretilmiyorsa (kodlayıcı/oturum sorunu) bir kez
+     * JPEG yoluna düşer; karşı taraf hiç görüntü göndermiyorsa durumu ekrana yazar.
+     */
+    private volatile boolean videoIzleCalisiyor;
+
+    private void videoIzle() {
+        if (videoIzleCalisiyor) return;
+        videoIzleCalisiyor = true;
+        Thread t = new Thread(() -> {
+            long bas = System.currentTimeMillis();
+            boolean jpegGecti = false;
+            boolean uyariVerildi = false;
+            try {
+                while (calisiyor && "bagli".equals(durum)) {
+                    Thread.sleep(500);
+                    if (!video || !kameraAcik) {
+                        bas = System.currentTimeMillis();
+                        continue;
+                    }
+                    long gecen = System.currentTimeMillis() - bas;
+                    if (avcGonderici != null && gidenAU == 0 && gecen > 3500) {
+                        // H.264 kare üretmedi → temiz kapat, JPEG yoluna geç
+                        String hata = KameraYuzey.sonHata();
+                        try { avcGonderici.durdur(); } catch (Throwable ignored) {}
+                        avcGonderici = null;
+                        try { KameraYuzey.durdur(); } catch (Throwable ignored) {}
+                        try { Thread.sleep(700); } catch (InterruptedException e) { return; }
+                        if (!calisiyor || !"bagli".equals(durum)) return;
+                        jpegGecti = true;
+                        bas = System.currentTimeMillis();
+                        olay(durum, (hata == null || hata.isEmpty() ? "H.264 kurulamadı" : hata)
+                                + " — JPEG'e geçildi");
+                        jpegKameraBasla();
+                        continue;
+                    }
+                    if (jpegGecti && Kamera.kareSayisi() == 0 && gecen > 4000 && !uyariVerildi) {
+                        uyariVerildi = true;
+                        String h = Kamera.sonHata();
+                        olay(durum, h != null && !h.isEmpty() ? h : "Kamera görüntü üretmiyor");
+                    }
+                    if (!uyariVerildi && gecen > 6000 && gelenAU == 0 && gelenJpeg == 0) {
+                        uyariVerildi = true;
+                        olay(durum, "Karşı taraf görüntü göndermiyor");
+                    }
+                }
+            } catch (InterruptedException ignored) {
+            } finally {
+                videoIzleCalisiyor = false;
+            }
+        }, "arama-video-izle");
+        t.setDaemon(true);
+        t.start();
     }
 
     private AudioTrack sesCikisKur() {
@@ -636,18 +714,28 @@ public final class Arama {
         try {
             int hw = Kamera.hedefGenislik();
             int hh = Kamera.hedefYukseklik();
-            final int fps = Kamera.hedefFps();
+            int fps = Kamera.hedefFps();
             Size sz = KameraYuzey.boyutSec(ctx, hw, hh);
             if (sz == null) return false;
+            // Kodlayıcının desteklediği en iyi boyut/kare hızı (1080p60 yoksa 720p30 gibi)
+            int[] u = AvcGonderici.uygunHedef(sz.getWidth(), sz.getHeight(), fps);
+            if (u == null) return false;
+            if (u[0] != sz.getWidth() || u[1] != sz.getHeight()) {
+                Size sz2 = KameraYuzey.boyutSec(ctx, u[0], u[1]);
+                if (sz2 != null) sz = sz2;
+            }
+            fps = u[2];
             final int w = sz.getWidth();
             final int h = sz.getHeight();
-            final int bitrate = bitrateSec(w, h, fps);
+            final int fFps = fps;
+            final int bitrate = bitrateSec(w, h, fFps);
             AvcGonderici g = new AvcGonderici(new AvcGonderici.Dinleyici() {
                 @Override
                 public void au(byte[] veri, boolean idr, long seq) {
                     Medya m = medya;
                     if (m != null && calisiyor) {
                         m.gonderAvc(veri, KameraYuzey.yonDerece(), w, h, seq, idr);
+                        gidenAU++;
                     }
                 }
 
@@ -656,7 +744,7 @@ public final class Arama {
                     olay(durum, mesaj);
                 }
             });
-            Surface yuzey = g.basla(w, h, fps, bitrate);
+            Surface yuzey = g.basla(w, h, fFps, bitrate);
             if (yuzey == null) {
                 String hata = g.sonHata();
                 g.durdur();
@@ -664,7 +752,7 @@ public final class Arama {
                 return false;
             }
             avcGonderici = g;
-            KameraYuzey.basla(ctx, yuzey, w, h, fps, new KameraYuzey.PipDinleyici() {
+            KameraYuzey.basla(ctx, yuzey, w, h, fFps, new KameraYuzey.PipDinleyici() {
                 @Override
                 public void kare(byte[] jpeg, int yon) {
                     long simdi = System.currentTimeMillis();
@@ -674,24 +762,6 @@ public final class Arama {
                     if (kb != null) Goruntu.kendiKare(kb, yon);
                 }
             });
-            // Kamera yüzeyi 2,5 sn içinde açılmazsa JPEG yoluna düş.
-            new Thread(() -> {
-                try {
-                    Thread.sleep(2500);
-                } catch (InterruptedException e) {
-                    return;
-                }
-                if (!"bagli".equals(durum) || !video || !kameraAcik) return;
-                if (KameraYuzey.acik()) return;
-                String hata = KameraYuzey.sonHata();
-                if (avcGonderici != null) {
-                    avcGonderici.durdur();
-                    avcGonderici = null;
-                }
-                KameraYuzey.durdur();
-                if (hata != null && !hata.isEmpty()) olay(durum, hata);
-                jpegKameraBasla();
-            }, "arama-kam-izle").start();
             return true;
         } catch (Throwable t) {
             olay(durum, "Görüntü kodlayıcı başlatılamadı: " + t.getMessage());
@@ -779,6 +849,20 @@ public final class Arama {
     // ---------------- bitirme ----------------
     public synchronized void bitir(String sebep) {
         boolean vardi = !"yok".equals(durum);
+        String sonDurum = durum;
+        // Arama geçmişi kaydı (bağlıysa süre, değilse sonuç)
+        if (vardi && esUid != null) {
+            try {
+                long saniye = baslangic == 0 ? 0 : (System.currentTimeMillis() - baslangic) / 1000;
+                String sonuc;
+                if ("bagli".equals(sonDurum)) sonuc = "tamamlandi";
+                else if (sebep != null && sebep.contains("Reddedildi")) sonuc = "reddedildi";
+                else if ("gelen".equals(yon)) sonuc = "cevapsiz";
+                else sonuc = (sebep != null && sebep.contains("Yanıt yok")) ? "cevapsiz" : "iptal";
+                cek.depo.aramaEkle(esUid, esNick, video, yon, sonuc, saniye);
+            } catch (Throwable ignored) {
+            }
+        }
         durum = "yok";
         calisiyor = false;
         if (vardi && cek.ag != null && esUid != null && cagriId != null) {

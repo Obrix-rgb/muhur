@@ -278,8 +278,7 @@ public final class Medya {
         int uzunluk = veri.length;
         int veriParca = (uzunluk + PARCA - 1) / PARCA;
         int toplam = veriParca + 1; // son parça eşlik
-        if (toplam > 604) return;
-        if (toplam > 65535) return;
+        if (toplam > 4096) return; // ~4 MB üst sınır (1080p IDR kareleri için geniş)
         int kareId = (int) (System.nanoTime() & 0x7FFFFFFF);
         int ykB = (Math.max(0, yon) / 90) & 3;
         byte[] eslik = new byte[PARCA];

@@ -185,7 +185,7 @@ const SUNUCU = {
   aramaDurum: () => ({ ok: true, arama: {} }),
   okundu: () => ({ ok: true }),
   grupUyeler: () => ({
-    ok: true, sayi: 2, uyeler: ['ABCDE-FGHIJ'],
+    ok: true, sayi: 2, uyeler: ['ABCDE-FGHIJ'], benKurucu: true, kurucu: 'ZZZZZ-YYYYY',
     liste: [
       { uid: 'ABCDE-FGHIJ', nick: 'Kartal', ben: false, cevrimici: true, durum: 'üye' },
       { uid: 'ZZZZZ-YYYYY', nick: 'gölge', ben: true, cevrimici: true, durum: 'sen' }
@@ -193,6 +193,16 @@ const SUNUCU = {
   }),
   grupDavetKodu: () => ({ ok: true, kod: 'MHRG1KODU', ad: 'Kale', uye: 2 }),
   grubaKatil: () => ({ ok: true, mesaj: 'Kale grubuna katıldın', id: 'g_9' }),
+  aramaGecmisi: () => ({ ok: true, liste: [
+    { uid: 'ABCDE-FGHIJ', nick: 'Kartal', video: true, yon: 'giden', sonuc: 'tamamlandi', sure: 75, ts: Date.now() },
+    { uid: 'ABCDE-FGHIJ', nick: 'Kartal', video: false, yon: 'gelen', sonuc: 'cevapsiz', sure: 0, ts: Date.now() }
+  ] }),
+  aramaGecmisiTemizle: () => ({ ok: true, mesaj: 'Arama geçmişi temizlendi' }),
+  odaDurum: () => ({ ok: true, oda: { aktif: false, davet: null, uyeler: [] } }),
+  odaBaslat: () => ({ ok: true }),
+  odaKatil: () => ({ ok: true }),
+  grupUyeAt: () => ({ ok: true, mesaj: 'Gruptan atıldı' }),
+  grupUyeBanla: () => ({ ok: true, mesaj: 'Yasaklandı' }),
 };
 function saglam() { return { ok: true, oto: false }; }
 const cagrilanlar = [];
@@ -292,6 +302,40 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   await bekle(60);
   ok(getir('#p-grup-qr-okut') !== null, 'grup davet panelinde "QR okut (katıl)" düğmesi var');
   getir('#p-iptal').click();
+  await bekle(20);
+
+  // ---- grup davet paneli: davet kodu girişi ----
+  ok(getir('#p-grup-katil') !== null, 'grup davet panelinde "Kodla gruba katıl" düğmesi var');
+  getir('#p-grup-kod').value = 'MHRG1KODU';
+  const onceK = cagrilanlar.length;
+  getir('#p-grup-katil').click();
+  await bekle(60);
+  ok(cagrilanlar.slice(onceK).indexOf('grubaKatil') >= 0, 'grup kodu girilince grubaKatil çağrıldı');
+  getir('#p-iptal').click();
+  await bekle(20);
+
+  // ---- üyeler paneli: kurucu at/ban düğmeleri ----
+  getir('#yan-uyeler').click();
+  await bekle(80);
+  ok(getir('#panel').innerHTML.indexOf('data-ban=') >= 0, 'üyeler panelinde Ban düğmesi (kurucu)');
+  ok(getir('#panel').innerHTML.indexOf('data-at=') >= 0, 'üyeler panelinde At düğmesi (kurucu)');
+  getir('#p-kapat').click();
+  await bekle(20);
+
+  // ---- arama geçmişi ----
+  getir('#yan-arama-gecmisi').click();
+  await bekle(80);
+  ok(getir('#panel').innerHTML.indexOf('Arama geçmişi') >= 0, 'arama geçmişi paneli açıldı');
+  ok(getir('#panel').innerHTML.indexOf('data-geri-ara=') >= 0, 'geçmişte geri ara düğmesi var');
+  getir('#p-kapat').click();
+  await bekle(20);
+
+  // ---- sesli oda daveti ----
+  sandbox.__olay({ olay: 'oda', veri: { durum: 'davet', gid: 'g_1', ad: 'Kale', nick: 'Kartal', mesaj: 'Kartal seni sesli odaya çağırıyor' } });
+  await bekle(80);
+  ok(getir('#panel').innerHTML.indexOf('Sesli oda') >= 0, 'sesli oda daveti paneli açıldı');
+  ok(getir('#panel').innerHTML.indexOf('p-oda-baslat') >= 0, 'sesli odada "Odayı başlat" düğmesi var');
+  getir('#p-kapat').click();
   await bekle(20);
 
   // ---- arama katmanı ----

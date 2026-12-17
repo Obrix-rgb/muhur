@@ -24,10 +24,18 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **Gruplar** (Fluxer/Discord tarzı düzen): sol sunucu rayı + yan sütun, metin kanalları,
   üye listesi/davet, sesli oda girişi.
 - **Sesli / görüntülü arama**: sinyalleşme Tor'dan, medya UDP + STUN deliklama ile doğrudan.
+- **Sesli oda (çok katılımcılı)**: gruptaki her üyeyle ayrı, uçtan uca şifreli mesh ses kanalları
+  (HMAC ile çift bazlı anahtar). Odayı başlatan davet gönderir; katılanlar birbirine
+  aday adreslerini iletir.
+- **Arama geçmişi**: gelen/giden, sesli/görüntülü, süre ve sonuç kaydı (Ayarlar değil —
+  Mesajlar yan sütunu → 🕘 Arama geçmişi).
+- **Grup yönetimi**: grubu kuran üye, üyeleri atabilir ya da yasaklayabilir (yasaklı üye
+  QR/kodla geri giremez).
 - **Grup daveti (QR / kod)**: grup ayarlarından üretilen `MHRG1…` kodu ya da QR okutulunca
   onay beklemeden doğrudan gruba katılınır (kanallar, üyeler ve bağlantı adresleri kodun içinde).
 - **Görüntülü arama ekranı**: karşı taraf tam ekran, kendi kameran sağ üstte küçük pencerede;
   kareler Camera2 + ImageReader ile alınır, UDP'de XOR eşlikli parçalarla gider.
+- **QR okuma**: Camera2 + ImageReader + ZXing (önizleme yüzeyi gerekmez).
 - **QR**: üretme (kendi ISO/IEC 18004 kodlayıcımız, `app/assets/ui/qr.js`) ve kamera ile okuma
   (ZXing core 3.5.3, Apache-2.0).
 - **Davet kartı**: QR'lı PNG kart; paylaş veya galeriye kaydet.

@@ -468,3 +468,6 @@ html.video-arama .arama-avatar { display: none; }
 html.video-arama .arama-ad { font-size: 17px; text-shadow: 0 1px 6px rgba(0, 0, 0, .8); }
 html.video-arama .arama-durum, html.video-arama .arama-not { text-shadow: 0 1px 4px rgba(0, 0, 0, .9); }
 html.video-arama .arama-dugmeler { margin-top: 22px; }
+
+/* üye yönetimi (kurucu) düğmeleri */
+.uye-dgm { display: flex; gap: 6px; margin-left: 6px; flex: 0 0 auto; }

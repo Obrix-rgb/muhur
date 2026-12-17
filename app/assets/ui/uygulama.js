@@ -605,6 +605,7 @@
     h += '<div class="yan-alt">' +
       '<button class="yan-dgm2" id="yan-kisiler">👥 Kişiler (' + S.kisiler.length + ')</button>' +
       '<button class="yan-dgm2" id="yan-davet">📨 Kişi ekle · davet kodu / QR</button>' +
+      '<button class="yan-dgm2" id="yan-arama-gecmisi">🕘 Arama geçmişi</button>' +
       '</div>';
     ic.innerHTML = h;
 
@@ -638,6 +639,8 @@
     if (kk) kk.addEventListener('click', kisilerPaneli);
     var kd = document.getElementById('yan-davet');
     if (kd) kd.addEventListener('click', function () { davetEklePaneli(); });
+    var kg = document.getElementById('yan-arama-gecmisi');
+    if (kg) kg.addEventListener('click', aramaGecmisiPaneli);
   }
 
   function yanSunucu(s, ust, ic) {
@@ -704,11 +707,20 @@
         '<div class="kod" id="grup-kod-metin">' + kacis(r.kod) + '</div>' +
         '<div class="dugme-satir"><button id="p-iptal">Kapat</button>' +
         '<button class="birincil" id="p-grup-kod-kopyala">Kodu kopyala</button></div>' +
-        '<button class="mini vurgulu" id="p-grup-qr-okut" style="width:100%;margin-top:10px">▦ Başka grubun QR\'ını okut (katıl)</button>');
+        '<button class="mini vurgulu" id="p-grup-qr-okut" style="width:100%;margin-top:10px">▦ Başka grubun QR\'ını okut (katıl)</button>' +
+        '<label style="margin-top:14px">Gruba katılmak için davet kodu</label>' +
+        '<textarea class="kod" id="p-grup-kod" placeholder="MHRG1… (grubun davet kodunu yapıştır)"></textarea>' +
+        '<button class="mini vurgulu" id="p-grup-katil" style="width:100%">Kodla gruba katıl</button>');
       try { qrCanvasCiz('qr-grup', r.kod, 900); } catch (e) { toast('QR çizilemedi'); }
       $('#p-iptal').addEventListener('click', panelKapat);
       $('#p-grup-kod-kopyala').addEventListener('click', function () { kopyala(r.kod); });
       $('#p-grup-qr-okut').addEventListener('click', qrOkut);
+      $('#p-grup-katil').addEventListener('click', function () {
+        var kod = ($('#p-grup-kod').value || '').trim();
+        if (!kod) return toast('Kod boş');
+        panelKapat();
+        grubaKatilVeAc(kod);
+      });
     });
   }
 
@@ -716,6 +728,53 @@
     cagir('kanallar', { a: gid }).then(function (r) {
       if (r && r.ok) S.kanalOnbellek[gid] = r.liste || [];
       if (cb) cb();
+    });
+  }
+
+  // ---------------------------------------------------------------- arama geçmişi
+  function sureYazi(sn) {
+    sn = Number(sn) || 0;
+    if (sn < 60) return sn + ' sn';
+    return Math.floor(sn / 60) + ' dk ' + (sn % 60) + ' sn';
+  }
+  function aramaGecmisiPaneli() {
+    cagir('aramaGecmisi').then(function (r) {
+      var l = (r && r.liste) || [];
+      var h = '<h3>🕘 Arama geçmişi</h3>';
+      if (!l.length) h += '<div class="ipucu">Henüz arama kaydı yok.</div>';
+      var sonGun = '';
+      l.forEach(function (a) {
+        var gun = tarihEtiketi(a.ts);
+        if (gun !== sonGun) {
+          h += '<div class="yan-grup-baslik">' + kacis(gun) + '</div>';
+          sonGun = gun;
+        }
+        var sonuc = a.sonuc === 'tamamlandi' ? sureYazi(a.sure)
+          : (a.sonuc === 'cevapsiz' ? 'cevapsız' : (a.sonuc === 'reddedildi' ? 'reddedildi' : 'iptal'));
+        var ok = a.yon === 'giden' ? '↗' : '↙';
+        h += '<div class="satir"><div class="avatar kucuk" style="background:' + renk(a.uid) + '">' +
+          kacis(bas(a.nick || a.uid)) + '</div>' +
+          '<div class="satir-orta"><div class="satir-ad">' + (a.video ? '📹 ' : '📞 ') +
+          kacis(a.nick || a.uid) + '</div>' +
+          '<div class="satir-alt">' + ok + ' ' + kacis(sonuc) + ' · ' + saat(a.ts) + '</div></div>' +
+          '<button class="mini vurgulu" data-geri-ara="' + kacis(a.uid) + '" data-video="' +
+          (a.video ? '1' : '0') + '">' + (a.video ? '📹' : '📞') + '</button></div>';
+      });
+      h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button>' +
+        '<button class="mini tehlike" id="p-ag-temizle">Geçmişi temizle</button></div>';
+      panel(h);
+      $$('#panel [data-geri-ara]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-geri-ara');
+          var v = el.getAttribute('data-video') === '1';
+          panelKapat();
+          if (v) aramaYap(true, uid); else aramaYap(false, uid);
+        });
+      });
+      document.getElementById('p-kapat').addEventListener('click', panelKapat);
+      document.getElementById('p-ag-temizle').addEventListener('click', function () {
+        cagir('aramaGecmisiTemizle').then(function () { panelKapat(); toast('Arama geçmişi temizlendi'); });
+      });
     });
   }
 
@@ -763,24 +822,82 @@
 
   // ---------------------------------------------------------------- sesli oda
   function sesliOdaPaneli(gid) {
-    cagir('grupUyeler', { a: gid }).then(function (r) {
+    Promise.all([cagir('grupUyeler', { a: gid }), cagir('odaDurum')]).then(function (rr) {
+      var r = rr[0] || {};
+      var od = (rr[1] && rr[1].oda) || {};
       if (!r.ok) return toast(r.hata || 'Üyeler alınamadı');
       var liste = r.liste || [];
-      var h = '<h3>🔊 Sesli oda</h3>' +
-        '<div class="ipucu">Uçtan uca şifreli ses. Çağrı <b>birebir</b> kurulur (eşten eşe UDP, arada sunucu yok); ' +
-        'çok katılımcılı oda henüz yok — bir üyeye dokunup doğrudan ara.</div>';
-      liste.forEach(function (m) {
-        if (m.ben) return;
-        h += '<div class="satir"><div class="avatar kucuk" style="background:' + renk(m.uid) + '">' +
-          kacis(bas(m.nick || m.uid)) + '</div>' +
-          '<div class="satir-orta"><div class="satir-ad">' + kacis(m.nick || m.uid) + '</div>' +
-          '<div class="satir-alt">' + (m.cevrimici ? 'çevrimiçi' : 'çevrimdışı') + '</div></div>' +
-          (m.cevrimici ? '<button class="mini vurgulu" data-ses-ara="' + kacis(m.uid) + '">📞 Ara</button>' : '') +
-          '</div>';
-      });
+      var h = '<h3>🔊 Sesli oda</h3>';
+      if (od.aktif && od.gid === gid) {
+        h += '<div class="ipucu">Odadasın — <b>' + kacis(od.ad || 'Grup') + '</b>. ' +
+          'Uçtan uca şifreli ses, eşten eşe (arada sunucu yok).</div>';
+        (od.uyeler || []).forEach(function (m) {
+          h += '<div class="satir"><div class="avatar kucuk" style="background:' + renk(m.uid) + '">' +
+            kacis(bas(m.nick || m.uid)) + '</div>' +
+            '<div class="satir-orta"><div class="satir-ad">' + kacis(m.nick || m.uid) +
+            (m.ben ? ' <span class="etiket">sen</span>' : '') + '</div>' +
+            '<div class="satir-alt">' + (m.bagli ? 'ses bağlı' : 'bağlanıyor…') + '</div></div>' +
+            (m.bagli ? '<span class="nokta acik"></span>' : '') + '</div>';
+        });
+        h += '<div class="dugme-satir">' +
+          '<button class="mini' + (od.mikrofon ? '' : ' vurgulu') + '" id="p-oda-mik">' +
+          (od.mikrofon ? '🎙 Mikrofonu kapat' : '🔇 Mikrofonu aç') + '</button>' +
+          '<button class="mini" id="p-oda-hop">🔊 Hoparlör</button></div>' +
+          '<div class="dugme-satir"><button class="mini tehlike" id="p-oda-ayril">📵 Odadan ayrıl</button></div>';
+      } else if (od.aktif) {
+        h += '<div class="ipucu">Başka bir sesli odadasın (' + kacis(od.ad || '') + '). ' +
+          'Önce oradan ayrıl.</div>' +
+          '<div class="dugme-satir"><button class="mini tehlike" id="p-oda-ayril">📵 Odadan ayrıl</button></div>';
+      } else {
+        h += '<div class="ipucu">Uçtan uca şifreli ses. <b>Odayı başlat</b>: gruptaki herkes davet edilir, ' +
+          'katılanlarla ayrı ayrı (mesh) şifreli ses kanalı kurulur — çok katılımcılı görüşme.</div>';
+        if (od.davet) {
+          h += '<div class="kutu"><h4>Davet</h4><div class="bilgi">' + kacis(od.davet.nick || '') +
+            ' seni <b>' + kacis(od.davet.ad || 'Grup') + '</b> sesli odasına çağırıyor.</div>' +
+            '<div class="dugme-satir"><button class="mini" id="p-oda-red">Reddet</button>' +
+            '<button class="birincil" id="p-oda-katil">🎙 Katıl</button></div></div>';
+        }
+        h += '<button class="mini vurgulu" id="p-oda-baslat" style="width:100%;margin-bottom:10px">🎙 Sesli odayı başlat</button>';
+        h += '<div class="yan-grup-baslik">Üyeler — birebir aramak için dokun</div>';
+        liste.forEach(function (m) {
+          if (m.ben) return;
+          h += '<div class="satir"><div class="avatar kucuk" style="background:' + renk(m.uid) + '">' +
+            kacis(bas(m.nick || m.uid)) + '</div>' +
+            '<div class="satir-orta"><div class="satir-ad">' + kacis(m.nick || m.uid) + '</div>' +
+            '<div class="satir-alt">' + (m.cevrimici ? 'çevrimiçi' : 'çevrimdışı') + '</div></div>' +
+            (m.cevrimici ? '<button class="mini vurgulu" data-ses-ara="' + kacis(m.uid) + '">📞 Ara</button>' : '') +
+            '</div>';
+        });
+      }
       h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
       panel(h);
       document.getElementById('p-kapat').addEventListener('click', panelKapat);
+      var b = document.getElementById('p-oda-baslat');
+      if (b) b.addEventListener('click', function () {
+        cagir('odaBaslat', { a: gid }).then(function (x) {
+          toast(x.ok ? 'Sesli oda başladı — üyeler davet edildi' : (x.hata || 'Oda açılamadı'));
+          sesliOdaPaneli(gid);
+        });
+      });
+      var k = document.getElementById('p-oda-katil');
+      if (k) k.addEventListener('click', function () {
+        cagir('odaKatil').then(function (x) {
+          toast(x.ok ? 'Sesli odaya katıldın' : (x.hata || 'Katınamadın'));
+          sesliOdaPaneli(gid);
+        });
+      });
+      var rd = document.getElementById('p-oda-red');
+      if (rd) rd.addEventListener('click', function () { cagir('odaReddet'); sesliOdaPaneli(gid); });
+      var a = document.getElementById('p-oda-ayril');
+      if (a) a.addEventListener('click', function () {
+        cagir('odaAyril').then(function () { toast('Odadan ayrıldın'); sesliOdaPaneli(gid); });
+      });
+      var mk = document.getElementById('p-oda-mik');
+      if (mk) mk.addEventListener('click', function () {
+        cagir('odaMikrofon', { acik: !(od.mikrofon) }).then(function () { sesliOdaPaneli(gid); });
+      });
+      var hp = document.getElementById('p-oda-hop');
+      if (hp) hp.addEventListener('click', function () { cagir('odaHoparlor', { acik: true }); });
       $$('#panel [data-ses-ara]').forEach(function (el) {
         el.addEventListener('click', function () {
           var uid = el.getAttribute('data-ses-ara');
@@ -1329,7 +1446,10 @@
     });
     h += '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
       '<button class="birincil" id="p-olustur">Oluştur</button></div>' +
-      '<button class="mini vurgulu" id="p-grup-katil-qr" style="width:100%;margin-top:10px">▦ QR okut → gruba katıl</button>';
+      '<button class="mini vurgulu" id="p-grup-katil-qr" style="width:100%;margin-top:10px">▦ QR okut → gruba katıl</button>' +
+      '<label style="margin-top:12px">Gruba katıl (davet kodu)</label>' +
+      '<textarea class="kod" id="p-grup-kod2" placeholder="MHRG1…"></textarea>' +
+      '<button class="mini vurgulu" id="p-grup-katil2" style="width:100%">Kodla katıl</button>';
     panel(h);
     $$('#panel .secim').forEach(function (el) {
       el.addEventListener('click', function (ev) {
@@ -1340,6 +1460,12 @@
     });
     $('#p-iptal').addEventListener('click', panelKapat);
     $('#p-grup-katil-qr').addEventListener('click', qrOkut);
+    $('#p-grup-katil2').addEventListener('click', function () {
+      var kod = ($('#p-grup-kod2').value || '').trim();
+      if (!kod) return toast('Kod boş');
+      panelKapat();
+      grubaKatilVeAc(kod);
+    });
     $('#p-olustur').addEventListener('click', function () {
       var ad = $('#p-grupad').value.trim();
       if (!ad) return toast('Grup adı gir');
@@ -1673,14 +1799,21 @@
       var uyeSet = {};
       (r.uyeler || []).forEach(function (u) { uyeSet[u] = true; });
       var h = '<h3>Üyeler (' + (r.sayi || liste.length) + ')</h3>';
+      if (r.benKurucu) h += '<div class="ipucu">Bu grubu sen kurdun: üyeleri atabilir ya da yasaklayabilirsin.</div>';
       liste.forEach(function (m) {
+        var yonet = '';
+        if (r.benKurucu && !m.ben && m.durum === 'üye') {
+          yonet = '<span class="uye-dgm">' +
+            '<button class="mini" data-at="' + kacis(m.uid) + '">At</button>' +
+            '<button class="mini tehlike" data-ban="' + kacis(m.uid) + '">Ban</button></span>';
+        }
         h += '<div class="satir">' +
           '<div class="avatar kucuk" style="background:' + renk(m.uid) + '">' +
           kacis(bas(m.nick || m.uid)) + '</div>' +
           '<div class="satir-orta"><div class="satir-ad">' + kacis(m.nick || m.uid) +
           (m.ben ? ' <span class="etiket">sen</span>' : '') + '</div>' +
           '<div class="satir-alt">' + kacis(m.uid) + ' · ' + kacis(m.durum || '') + '</div></div>' +
-          (m.cevrimici && !m.ben ? '<span class="nokta acik"></span>' : '') + '</div>';
+          (m.cevrimici && !m.ben ? '<span class="nokta acik"></span>' : '') + yonet + '</div>';
       });
       h += '<label style="margin-top:14px">Gruba üye ekle (davet gönderilir)</label>';
       var aday = S.kisiler.filter(function (k) {
@@ -1707,6 +1840,24 @@
           var uid = el.getAttribute('data-ekle');
           cagir('grupUyeDavet', { a: gid, b: uid }).then(function (x) {
             toast(x.ok ? (x.mesaj || 'Davet gönderildi') : (x.hata || 'Gönderilemedi'));
+            if (x.ok) uyePaneli(gid);
+          });
+        });
+      });
+      $$('#panel [data-at]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-at');
+          cagir('grupUyeAt', { a: gid, b: uid, ban: false }).then(function (x) {
+            toast(x.ok ? (x.mesaj || 'Gruptan atıldı') : (x.hata || 'Atılamadı'));
+            if (x.ok) uyePaneli(gid);
+          });
+        });
+      });
+      $$('#panel [data-ban]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-ban');
+          cagir('grupUyeBanla', { a: gid, b: uid }).then(function (x) {
+            toast(x.ok ? (x.mesaj || 'Yasaklandı') : (x.hata || 'Yasaklanamadı'));
             if (x.ok) uyePaneli(gid);
           });
         });
@@ -1982,6 +2133,14 @@
       }
     } else if (o === 'hata') {
       toast(String(v || 'Hata'));
+    } else if (o === 'oda') {
+      S.oda = v || {};
+      if (v && v.durum === 'davet') {
+        toast(v.mesaj || 'Sesli oda daveti');
+        if (v.gid) sesliOdaPaneli(v.gid);
+      } else if (v && v.mesaj) {
+        toast(v.mesaj);
+      }
     } else if (o === 'qr') {
       qrSeritKapat();
       cagir('qrDurdur');
@@ -2091,7 +2250,7 @@
         });
       }
       if (S.arama && S.arama.durum === 'bagli') {
-        S.arama.sure = (S.arama.sure || 0) + 1;
+        S.arama.sure = (S.arama.sure || 0) + 4;
         var d = ('0' + Math.floor(S.arama.sure / 60)).slice(-2) + ':' +
           ('0' + (S.arama.sure % 60)).slice(-2);
         if (S.arama.mesaj) d += ' · ' + S.arama.mesaj;

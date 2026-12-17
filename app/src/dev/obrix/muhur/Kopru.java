@@ -119,6 +119,35 @@ public final class Kopru {
                 return cek.grubaKatil(s1);
             case "grupUyeler":
                 return cek.grupUyeler(s1);
+            case "grupUyeAt":
+                return cek.grupUyeAt(s1, s2, Json.alBool(a, "ban", false));
+            case "grupUyeBanla":
+                return cek.grupUyeAt(s1, s2, true);
+            case "aramaGecmisi":
+                return cek.aramaGecmisi();
+            case "aramaGecmisiTemizle":
+                return cek.aramaGecmisiTemizle();
+            case "odaBaslat":
+                return SesOda.al(cek.ctx, cek).baslat(s1);
+            case "odaKatil":
+                return SesOda.al(cek.ctx, cek).katil();
+            case "odaAyril":
+                SesOda.al(cek.ctx, cek).ayril("Odadan ayrıldın");
+                return Cekirdek.basarili("");
+            case "odaReddet":
+                SesOda.al(cek.ctx, cek).davetReddet();
+                return Cekirdek.basarili("");
+            case "odaMikrofon":
+                SesOda.al(cek.ctx, cek).mikrofon(Json.alBool(a, "acik", true));
+                return Cekirdek.basarili("");
+            case "odaHoparlor":
+                SesOda.al(cek.ctx, cek).hoparlor(Json.alBool(a, "acik", true));
+                return Cekirdek.basarili("");
+            case "odaDurum": {
+                Map<String, Object> m = Cekirdek.basarili("");
+                m.put("oda", SesOda.var() ? SesOda.al(cek.ctx, cek).ozet() : new LinkedHashMap<>());
+                return m;
+            }
             case "kanalEkle":
                 return cek.kanalEkle(s1, s2);
             case "kanalSil": {

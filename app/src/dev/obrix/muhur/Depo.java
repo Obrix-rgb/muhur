@@ -14,7 +14,7 @@ import java.util.Map;
 /** Tüm veri cihazda: SQLite. Sunucu yok, bulut yok, senkron yok. */
 public final class Depo extends SQLiteOpenHelper {
     private static final String AD = "obrix_messages.db";
-    private static final int SURUM = 3;
+    private static final int SURUM = 4;
 
     /** Disk içerik anahtarı (paroladan türetilir, yalnız RAM'de durur). */
     private static volatile byte[] kasa;
@@ -71,6 +71,8 @@ public final class Depo extends SQLiteOpenHelper {
                 + " kullanici TEXT, pub TEXT, veri TEXT, ts INTEGER DEFAULT 0)");
         db.execSQL("CREATE TABLE grup_davet (gid TEXT, uid TEXT, ts INTEGER DEFAULT 0,"
                 + " PRIMARY KEY(gid, uid))");
+        db.execSQL("CREATE TABLE arama_kayit (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, nick TEXT,"
+                + " video INTEGER DEFAULT 0, yon TEXT, sonuc TEXT, sure INTEGER DEFAULT 0, ts INTEGER DEFAULT 0)");
     }
 
     @Override
@@ -89,6 +91,13 @@ public final class Depo extends SQLiteOpenHelper {
             try {
                 db.execSQL("CREATE TABLE IF NOT EXISTS grup_davet (gid TEXT, uid TEXT,"
                         + " ts INTEGER DEFAULT 0, PRIMARY KEY(gid, uid))");
+            } catch (Exception ignored) {}
+        }
+        if (eski < 4) {
+            try {
+                db.execSQL("CREATE TABLE IF NOT EXISTS arama_kayit (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                        + " uid TEXT, nick TEXT, video INTEGER DEFAULT 0, yon TEXT, sonuc TEXT,"
+                        + " sure INTEGER DEFAULT 0, ts INTEGER DEFAULT 0)");
             } catch (Exception ignored) {}
         }
     }
@@ -509,6 +518,50 @@ public final class Depo extends SQLiteOpenHelper {
             }
         }
         return "application/octet-stream";
+    }
+
+    // ---------------- arama geçmişi ----------------
+    public void aramaEkle(String uid, String nick, boolean video, String yon, String sonuc, long sure) {
+        try {
+            ContentValues v = new ContentValues();
+            v.put("uid", uid == null ? "" : uid);
+            v.put("nick", nick == null ? "" : nick);
+            v.put("video", video ? 1 : 0);
+            v.put("yon", yon == null ? "" : yon);
+            v.put("sonuc", sonuc == null ? "" : sonuc);
+            v.put("sure", sure);
+            v.put("ts", System.currentTimeMillis());
+            getWritableDatabase().insert("arama_kayit", null, v);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public List<Map<String, Object>> aramalar(int limit) {
+        List<Map<String, Object>> l = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT uid,nick,video,yon,sonuc,sure,ts FROM arama_kayit ORDER BY ts DESC LIMIT ?",
+                new String[]{String.valueOf(limit)})) {
+            while (c.moveToNext()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("uid", c.getString(0));
+                m.put("nick", c.getString(1));
+                m.put("video", c.getInt(2) != 0);
+                m.put("yon", c.getString(3));
+                m.put("sonuc", c.getString(4));
+                m.put("sure", c.getLong(5));
+                m.put("ts", c.getLong(6));
+                l.add(m);
+            }
+        } catch (Exception ignored) {
+        }
+        return l;
+    }
+
+    public void aramaTemizle() {
+        try {
+            getWritableDatabase().delete("arama_kayit", "1", null);
+        } catch (Exception ignored) {
+        }
     }
 
     // ---------------- ayar ----------------
