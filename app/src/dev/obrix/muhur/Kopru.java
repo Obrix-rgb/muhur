@@ -263,6 +263,8 @@ public final class Kopru {
                 return cek.guncellemeIndir(s1);
             case "guncellemeKur":
                 return cek.guncellemeKur();
+            case "playProtectAyarlari":
+                return Guncelleme.playProtectAyarlari(cek.ctx);
             case "guncellemeAc":
                 return cek.guncellemeAc(s1);
             case "qrBaslat":

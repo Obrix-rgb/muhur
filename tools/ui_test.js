@@ -440,6 +440,9 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(kat.length === 1, 'güncelleme var: engelleyici katman eklendi');
   ok(String(kat[0] && kat[0].innerHTML).indexOf('GÜNCELLEME GEREKLİ') >= 0, 'katman başlığı: GÜNCELLEME GEREKLİ');
   ok(getir('#gunc-indir') !== null, 'İndir ve kur düğmesi var');
+  ok(String(kat[0] && kat[0].innerHTML).indexOf('Yine de yükleyin') >= 0,
+    'güncelleme ekranında Play Protect ipucu ("Yine de yükleyin") var');
+  ok(getir('#gunc-protect') !== null, 'Play Protect ayarlarını aç düğmesi var');
   ok(getir('#gunc-tarayici') !== null, 'Tarayıcıda aç düğmesi var');
   const once2 = cagrilanlar.length;
   getir('#gunc-indir').click();
@@ -447,6 +450,11 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   const yeni2 = cagrilanlar.slice(once2);
   ok(yeni2.indexOf('guncellemeIndir') >= 0 && yeni2.indexOf('guncellemeKur') >= 0,
     'İndir ve kur → guncellemeIndir + guncellemeKur');
+  const once3 = cagrilanlar.length;
+  getir('#gunc-protect').click();
+  await bekle(30);
+  ok(cagrilanlar.slice(once3).indexOf('playProtectAyarlari') >= 0,
+    'Play Protect ayarları düğmesi → playProtectAyarlari çağrıldı');
   // güncel sürüm: katman eklenmez
   sandbox.__olay({ olay: 'guncelleme', veri: { ok: true, guncel: true, mevcut: '1.3.0' } });
   await bekle(20);

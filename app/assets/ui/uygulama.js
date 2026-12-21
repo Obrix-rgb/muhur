@@ -1219,10 +1219,17 @@
       kacis(g.notlar || 'Yeni sürüm yayında.') + '</div>' +
       '<div id="gunc-yuzde" style="font-size:13px;color:#9694B0">' +
       (g.boyut ? ('Boyut: ' + boyutYazi(g.boyut)) : '') + '</div>' +
+      '<div id="gunc-protect-ipucu" style="background:#1A1929;border:1px solid rgba(242,184,75,.35);' +
+      'border-radius:12px;padding:12px;font-size:12.5px;line-height:1.5;color:#D9D7EE">' +
+      'Kurulumda Google Play Protect <b>“Zararlı uygulama engellendi”</b> derse: büyük <b>“Anladım”</b> ' +
+      'düğmesine <b>değil</b>, altındaki küçük <b>“Yine de yükleyin”</b> yazısına bas. ' +
+      'Düğme görünmüyorsa: Play Store → profil → Play Protect → ⚙ → “Uygulama taramasını aç”ı ' +
+      'geçici olarak kapat, kur, sonra yeniden aç.</div>' +
       '<button class="birincil" id="gunc-indir">İndir ve kur</button>' +
       '<div class="dugme-satir">' +
       '<button class="mini" id="gunc-tarayici">Tarayıcıda aç</button>' +
-      '<button class="mini" id="gunc-tekrar">Tekrar dene</button></div>';
+      '<button class="mini" id="gunc-tekrar">Tekrar dene</button></div>' +
+      '<button class="mini" id="gunc-protect" style="width:100%">Play Protect ayarlarını aç</button>';
     document.body.appendChild(k);
     guncKatman = k;
     var indir = document.getElementById('gunc-indir');
@@ -1238,7 +1245,8 @@
         cagir('guncellemeKur').then(function (r2) {
           indir.disabled = false;
           document.getElementById('gunc-yuzde').textContent =
-            r2.ok ? 'Kurulum ekranı açıldı — kurunca uygulama yeni sürümle açılır.' :
+            r2.ok ? 'Kurulum ekranı açıldı — Play Protect “Zararlı uygulama engellendi” derse ' +
+              'küçük “Yine de yükleyin” yazısına bas; kurunca uygulama yeni sürümle açılır.' :
               (r2.hata || 'Kurulum açılamadı') + (r2.ayar ? ' (açılan ayardan izin ver, sonra tekrar bas)' : '');
         });
       });
@@ -1252,6 +1260,12 @@
     var tar = document.getElementById('gunc-tarayici');
     if (tar) tar.addEventListener('click', function () {
       cagir('guncellemeAc', { a: g.sayfa || g.url || '' });
+    });
+    var pp = document.getElementById('gunc-protect');
+    if (pp) pp.addEventListener('click', function () {
+      cagir('playProtectAyarlari').then(function (r) {
+        if (!r.ok) toast(r.hata || 'Ayarlar açılamadı');
+      });
     });
   }
 

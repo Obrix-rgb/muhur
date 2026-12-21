@@ -223,6 +223,32 @@ public final class Guncelleme {
         }
     }
 
+    /** Google Play Protect ayarlarını açar (Play Store -> Play Protect). */
+    public static Map<String, Object> playProtectAyarlari(Context c) {
+        String[] adaylar = {
+                "com.google.android.gms.security.settings.VerifyAppsSettingsActivity",
+                "com.google.android.gms.security.settings.SecuritySettingsActivity"
+        };
+        for (String sinif : adaylar) {
+            try {
+                Intent i = new Intent();
+                i.setClassName("com.google.android.gms", sinif);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(i);
+                return Cekirdek.basarili("Play Protect ayarları açıldı");
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            Intent i = new Intent(Settings.ACTION_SECURITY_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+            return Cekirdek.basarili("Güvenlik ayarları açıldı");
+        } catch (Throwable e) {
+            return Cekirdek.hata("Ayarlar açılamadı");
+        }
+    }
+
     /** Güncelleme sayfasını tarayıcıda açar (yedek yol). */
     public static Map<String, Object> ac(Context c, String url) {
         try {
