@@ -86,7 +86,7 @@ public final class Kopru {
                 Map<String, Object> m = Cekirdek.basarili("");
                 m.put("liste", cek.depo.mesajlar(s1, s2,
                         (int) Json.alSayi(a, "limit", 80), (int) Json.alSayi(a, "offset", 0)));
-                m.put("kanallar", cek.depo.kanallar(s1));
+                m.put("kanallar", cek.gorunurKanallar(s1));
                 return m;
             }
             case "gonder":
