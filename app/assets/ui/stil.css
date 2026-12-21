@@ -471,3 +471,13 @@ html.video-arama .arama-dugmeler { margin-top: 22px; }
 
 /* üye yönetimi (kurucu) düğmeleri */
 .uye-dgm { display: flex; gap: 6px; margin-left: 6px; flex: 0 0 auto; }
+
+/* kullanıcı profili + kanal izinleri (1.7.0) */
+.avatar.buyuk { width: 64px; height: 64px; flex-basis: 64px; font-size: 22px; }
+.profil-kafa { display: flex; align-items: center; gap: 14px; margin: 6px 0 14px; }
+.profil-orta { min-width: 0; }
+.profil-ad { font-size: 19px; font-weight: 750; }
+.yasli-secim { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.yasli-secim .mini { flex: 1 1 30%; }
+.uye-secim { max-height: 220px; overflow-y: auto; margin-bottom: 10px; }
+.kanal-kilit { font-size: 11px; opacity: .75; }

@@ -180,8 +180,14 @@ const SUNUCU = {
     cevrimici: { 'ABCDE-FGHIJ': true }
   }),
   istekler: () => ({ ok: true, liste: [] }),
-  kanallar: () => ({ ok: true, liste: [{ id: 'g_1_genel', ad: 'genel' }, { id: 'g_1_duyuru', ad: 'duyuru' }] }),
-  mesajlar: () => ({ ok: true, liste: [], kanallar: [{ id: 'g_1_genel', ad: 'genel' }, { id: 'g_1_duyuru', ad: 'duyuru' }] }),
+  kanallar: () => ({ ok: true, liste: [
+    { id: 'g_1_genel', ad: 'genel', g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true },
+    { id: 'g_1_duyuru', ad: 'duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false }
+  ] }),
+  mesajlar: () => ({ ok: true, liste: [], kanallar: [
+    { id: 'g_1_genel', ad: 'genel', g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true },
+    { id: 'g_1_duyuru', ad: 'duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false }
+  ] }),
   aramaDurum: () => ({ ok: true, arama: {} }),
   okundu: () => ({ ok: true }),
   grupUyeler: () => ({
@@ -203,13 +209,22 @@ const SUNUCU = {
   odaKatil: () => ({ ok: true }),
   grupUyeAt: () => ({ ok: true, mesaj: 'Gruptan atıldı' }),
   grupUyeBanla: () => ({ ok: true, mesaj: 'Yasaklandı' }),
+  kullaniciProfili: (a) => ({
+    ok: true, uid: a.a, nick: 'Kartal', kullanici: '12345678901', cevrimici: true, kisi: true,
+    ben: false, gruplar: [{ id: 'g_1', ad: 'Kale' }]
+  }),
+  grupSustur: () => ({ ok: true, mesaj: 'Susturuldu: 15 dk mesaj yazamaz' }),
+  grupSusturKaldir: () => ({ ok: true, mesaj: 'Susturma kaldırıldı' }),
+  kanalIzinAyarla: () => ({ ok: true, mesaj: 'Kanal izinleri kaydedildi' }),
 };
 function saglam() { return { ok: true, oto: false }; }
 const cagrilanlar = [];
+const cagriArg = {};
 sandbox.Android = {
   cagir(metot, argsJson, cbId) {
     cagrilanlar.push(metot);
     const a = JSON.parse(argsJson || '{}');
+    cagriArg[metot] = a;
     let yanit;
     if (SUNUCU[metot]) yanit = SUNUCU[metot](a);
     else if (metot === 'genel') yanit = sutun();
@@ -319,6 +334,44 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   await bekle(80);
   ok(getir('#panel').innerHTML.indexOf('data-ban=') >= 0, 'üyeler panelinde Ban düğmesi (kurucu)');
   ok(getir('#panel').innerHTML.indexOf('data-at=') >= 0, 'üyeler panelinde At düğmesi (kurucu)');
+  ok(getir('#panel').innerHTML.indexOf('data-profil=') >= 0, 'üye satırında profil bağlantısı var');
+  ok(getir('#panel').innerHTML.indexOf('data-sustur=') >= 0, 'üyeler panelinde 🔇 sustur düğmesi var');
+
+  // ---- kullanıcı profili ----
+  getir('#p-uye-ABCDE-FGHIJ').click();
+  await bekle(80);
+  ok(getir('#panel').innerHTML.indexOf('Kullanıcı profili') >= 0, 'kullanıcı profili paneli açıldı');
+  ok(getir('#panel').innerHTML.indexOf('12345678901') >= 0, 'profildе hesap numarası görünüyor');
+  ok(getir('#panel').innerHTML.indexOf('Kale') >= 0, 'profildе ortak gruplar görünüyor');
+  ok(getir('#p-profil-sustur') !== null, 'profildе "15 dk sustur" düğmesi var');
+  const onceS = cagrilanlar.length;
+  getir('#p-profil-sustur').click();
+  await bekle(60);
+  ok(cagrilanlar.slice(onceS).indexOf('grupSustur') >= 0, 'sustur → grupSustur çağrıldı');
+  ok(Number(cagriArg.grupSustur.dk) === 15, 'susturma süresi 15 dk');
+  getir('#p-kapat').click();
+  await bekle(20);
+
+  // ---- kanal izinleri (yönetici) ----
+  getir('#yan-kanal-izinler').click();
+  await bekle(80);
+  ok(getir('#panel').innerHTML.indexOf('Kanal izinleri') >= 0, 'kanal izinleri paneli açıldı');
+  ok(getir('#panel').innerHTML.indexOf('Gören:') >= 0, 'kanal satırında gören/yazan özeti var');
+  getir('#p-izin-1').click();
+  await bekle(40);
+  ok(getir('#panel').innerHTML.indexOf('Bu kanalı kimler görebilir?') >= 0, 'kanal izin düzenleyici açıldı');
+  ok(getir('#panel').innerHTML.indexOf('Bu kanala kimler yazabilir?') >= 0, 'yazma izni bölümü var');
+  getir('#p-izin-sec-g').setAttribute('data-secim', 'g');
+  getir('#p-izin-sec-g').setAttribute('data-deger', 'secili');
+  getir('#p-izin-sec-g').click();
+  await bekle(40);
+  ok(getir('#panel').innerHTML.indexOf('data-deger="secili"') >= 0, 'görünürlük "seçili üyeler" seçildi');
+  const onceI = cagrilanlar.length;
+  getir('#p-izin-kaydet').click();
+  await bekle(60);
+  ok(cagrilanlar.slice(onceI).indexOf('kanalIzinAyarla') >= 0, 'kaydet → kanalIzinAyarla çağrıldı');
+  ok(cagriArg.kanalIzinAyarla.b === 'g_1_duyuru' && cagriArg.kanalIzinAyarla.c === 'secili',
+    'kanal izin çağrısı: kanal + görünürlük doğru');
   getir('#p-kapat').click();
   await bekle(20);
 

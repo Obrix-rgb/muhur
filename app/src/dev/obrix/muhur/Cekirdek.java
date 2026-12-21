@@ -599,7 +599,10 @@ public final class Cekirdek implements Ag.Dinleyici {
         tum.addAll(uyeListesi(String.valueOf(s.get("uyeler"))));
         List<Object> kanallar = new ArrayList<>();
         for (Map<String, Object> k : depo.kanallar(gid)) {
-            kanallar.add(Json.nesne("id", k.get("id"), "ad", k.get("ad")));
+            String kid = String.valueOf(k.get("id"));
+            Map<String, Object> iz = kanalIzinOku(gid, kid);
+            kanallar.add(Json.nesne("id", kid, "ad", k.get("ad"),
+                    "g", iz.get("g"), "gc", iz.get("gc"), "y", iz.get("y"), "yc", iz.get("yc")));
         }
         ag.gonder(uid, Json.nesne("t", "grup_davet", "gid", gid, "ad", String.valueOf(s.get("ad")),
                 "uyeler", tum, "kanallar", kanallar,
@@ -660,7 +663,10 @@ public final class Cekirdek implements Ag.Dinleyici {
             veri.put("a", String.valueOf(s.get("ad")));
             List<Object> ks = new ArrayList<>();
             for (Map<String, Object> k : depo.kanallar(sohbet)) {
-                ks.add(Json.nesne("i", k.get("id"), "a", k.get("ad")));
+                String kid = String.valueOf(k.get("id"));
+                Map<String, Object> iz = kanalIzinOku(sohbet, kid);
+                ks.add(Json.nesne("i", kid, "a", k.get("ad"),
+                        "g", iz.get("g"), "gc", iz.get("gc"), "y", iz.get("y"), "yc", iz.get("yc")));
             }
             if (ks.isEmpty()) ks.add(Json.nesne("i", sohbet + "_genel", "a", "genel"));
             veri.put("k", ks);
@@ -764,6 +770,301 @@ public final class Cekirdek implements Ag.Dinleyici {
         return basarili((ban ? "Yasaklandı: " : "Gruptan atıldı: ") + ad);
     }
 
+    // ---------------- kanal izinleri: kim görür, kim yazar ----------------
+    private static final String IZ_HERKES = "herkes";
+    private static final String IZ_YONETICI = "yonetici";
+    private static final String IZ_SECILI = "secili";
+
+    /** Kanalın kısa adı: "genel" (id boş ya da <gid>_genel) veya id'nin gid sonrası kısmı. */
+    private static String kanalKisaAd(String gid, String kid) {
+        if (kid == null || kid.isEmpty() || "genel".equals(kid)) return "genel";
+        if (gid != null && kid.startsWith(gid + "_")) return kid.substring(gid.length() + 1);
+        return kid;
+    }
+
+    private String kanalIzinYolu(String gid, String kid) {
+        return "kanal_izin_" + gid + "_" + kanalKisaAd(gid, kid);
+    }
+
+    private static List<String> uidListesi(Object dizi) {
+        List<String> l = new ArrayList<>();
+        if (dizi instanceof List) {
+            for (Object o : (List<?>) dizi) {
+                String x = String.valueOf(o);
+                if (!x.isEmpty() && !"null".equals(x) && !l.contains(x)) l.add(x);
+            }
+        }
+        return l;
+    }
+
+    private static String izDuzelt(String v) {
+        if (IZ_YONETICI.equals(v) || IZ_SECILI.equals(v)) return v;
+        return IZ_HERKES;
+    }
+
+    /** Kanal izni: {"g":"herkes|yonetici|secili","gc":[uid...],"y":"...","yc":[uid...]} */
+    public Map<String, Object> kanalIzinOku(String gid, String kid) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("g", IZ_HERKES);
+        m.put("gc", new ArrayList<String>());
+        m.put("y", IZ_HERKES);
+        m.put("yc", new ArrayList<String>());
+        try {
+            String s = depo.ayar(kanalIzinYolu(gid, kid), "");
+            if (s == null || s.isEmpty()) return m;
+            Map<String, Object> v = Json.nesneOku(s);
+            m.put("g", izDuzelt(Json.al(v, "g", IZ_HERKES)));
+            m.put("y", izDuzelt(Json.al(v, "y", IZ_HERKES)));
+            m.put("gc", uidListesi(v.get("gc")));
+            m.put("yc", uidListesi(v.get("yc")));
+        } catch (Throwable ignored) {
+        }
+        return m;
+    }
+
+    private void kanalIzinKaydet(String gid, String kid, Map<String, Object> m) {
+        Map<String, Object> iz = new LinkedHashMap<>();
+        iz.put("g", izDuzelt(Json.al(m, "g", IZ_HERKES)));
+        iz.put("gc", uidListesi(m.get("gc")));
+        iz.put("y", izDuzelt(Json.al(m, "y", IZ_HERKES)));
+        iz.put("yc", uidListesi(m.get("yc")));
+        try {
+            depo.ayarYaz(kanalIzinYolu(gid, kid), Json.yaz(iz));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Grubun kurucusu (kayıtlı değilse davranışı engellemeyen yerel sahip). */
+    private String kurucuVeyaBen(String gid) {
+        String k = grupKurucu(gid);
+        return k.isEmpty() ? (kimlik == null ? "" : kimlik.uid) : k;
+    }
+
+    /** uid bu kanalı görebilir mi? (grubu kuran her zaman görür) */
+    public boolean kanalGorunur(String gid, String kid, String uid) {
+        if (uid == null || uid.isEmpty()) return false;
+        if (uid.equals(kurucuVeyaBen(gid))) return true;
+        Map<String, Object> iz = kanalIzinOku(gid, kid);
+        String g = String.valueOf(iz.get("g"));
+        if (IZ_HERKES.equals(g)) return true;
+        if (IZ_YONETICI.equals(g)) return false;
+        return uidListesi(iz.get("gc")).contains(uid);
+    }
+
+    /** uid bu kanala yazabilir mi? (grubu kuran her zaman yazar) */
+    public boolean kanalYazabilir(String gid, String kid, String uid) {
+        if (uid == null || uid.isEmpty()) return false;
+        if (uid.equals(kurucuVeyaBen(gid))) return true;
+        if (!kanalGorunur(gid, kid, uid)) return false;
+        Map<String, Object> iz = kanalIzinOku(gid, kid);
+        String y = String.valueOf(iz.get("y"));
+        if (IZ_HERKES.equals(y)) return true;
+        if (IZ_YONETICI.equals(y)) return false;
+        return uidListesi(iz.get("yc")).contains(uid);
+    }
+
+    /** Yerel kullanıcı bu gruptaki kanala yazabilir mi? Değilse nedeni (yoksa null). */
+    public String yazmaEngeli(String gid, String kid) {
+        if (kimlik == null) return "Oturum kapalı";
+        long kalan = susturKalan(gid, kimlik.uid);
+        if (kalan > 0) {
+            long dk = (kalan + 59999) / 60000;
+            return "Susturuldun: " + dk + " dk sonra yeniden yazabilirsin";
+        }
+        if (!kanalYazabilir(gid, kid, kimlik.uid)) return "Bu kanalda yazma iznin yok";
+        return null;
+    }
+
+    /** Kurucu kanal izinlerini değiştirir: görünürlük ve yazma. Üyelere sinyalle dağıtılır. */
+    public Map<String, Object> kanalIzinAyarla(String gid, String kid, String gorunurluk,
+                                                List<String> gorunurSecili, String yazma, List<String> yazarSecili) {
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (!grupSahibiMi(gid)) return hata("Kanal izinlerini yalnızca grubu kuran değiştirebilir");
+        Map<String, Object> iz = new LinkedHashMap<>();
+        iz.put("g", izDuzelt(gorunurluk));
+        iz.put("gc", seciliTemizle(gorunurSecili));
+        iz.put("y", izDuzelt(yazma));
+        iz.put("yc", seciliTemizle(yazarSecili));
+        try {
+            depo.ayarYaz(kanalIzinYolu(gid, kid), Json.yaz(iz));
+        } catch (Exception e) {
+            return hata("İzin kaydedilemedi");
+        }
+        if (ag != null) {
+            for (String uid : uyeListesi(String.valueOf(s.get("uyeler")))) {
+                if (uid.equals(kimlik.uid)) continue;
+                ag.gonder(uid, Json.nesne("t", "grup_kanal_izin", "gid", gid, "kid", kid,
+                        "g", iz.get("g"), "gc", iz.get("gc"), "y", iz.get("y"), "yc", iz.get("yc")));
+            }
+        }
+        yenile();
+        return basarili("Kanal izinleri kaydedildi");
+    }
+
+    private List<String> seciliTemizle(List<String> giris) {
+        List<String> l = new ArrayList<>();
+        if (giris == null) return l;
+        for (String u : giris) {
+            if (u == null || u.isEmpty() || l.contains(u)) continue;
+            if (kimlik != null && u.equals(kimlik.uid)) continue; // kurucu zaten her zaman
+            l.add(u);
+        }
+        return l;
+    }
+
+    /** Kanalın izniyle birlikte listesi (davet kodu / grup sinyalleri için). */
+    private List<Object> kanalListesiIzinli(String gid) {
+        List<Object> l = new ArrayList<>();
+        for (Map<String, Object> k : depo.kanallar(gid)) {
+            String kid = String.valueOf(k.get("id"));
+            String ad = String.valueOf(k.get("ad"));
+            Map<String, Object> iz = kanalIzinOku(gid, kid);
+            l.add(Json.nesne("id", kid, "ad", ad,
+                    "g", iz.get("g"), "gc", iz.get("gc"), "y", iz.get("y"), "yc", iz.get("yc")));
+        }
+        return l;
+    }
+
+    /** Bana görünen kanallar: id, ad, g, y, gc, yc, yazabilir. */
+    public List<Map<String, Object>> gorunurKanallar(String gid) {
+        List<Map<String, Object>> l = new ArrayList<>();
+        String ben = kimlik == null ? "" : kimlik.uid;
+        for (Map<String, Object> k : depo.kanallar(gid)) {
+            String kid = String.valueOf(k.get("id"));
+            if (!kanalGorunur(gid, kid, ben)) continue;
+            Map<String, Object> iz = kanalIzinOku(gid, kid);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", kid);
+            m.put("ad", k.get("ad"));
+            m.put("g", iz.get("g"));
+            m.put("y", iz.get("y"));
+            m.put("gc", iz.get("gc"));
+            m.put("yc", iz.get("yc"));
+            m.put("yazabilir", kanalYazabilir(gid, kid, ben));
+            l.add(m);
+        }
+        return l;
+    }
+
+    // ---------------- geçici susturma (15 dk mesaj yazamaz) ----------------
+    public static final int SUSTURMA_DK = 15;
+
+    private Map<String, Long> susturmaOku(String gid) {
+        Map<String, Long> m = new LinkedHashMap<>();
+        String s = depo.ayar("sustur_" + gid, "");
+        if (s == null || s.isEmpty()) return m;
+        long simdi = System.currentTimeMillis();
+        for (String p : s.split(",")) {
+            int i = p.indexOf(':');
+            if (i <= 0) continue;
+            try {
+                long bitis = Long.parseLong(p.substring(i + 1).trim());
+                if (bitis > simdi) m.put(p.substring(0, i).trim(), bitis);
+            } catch (Exception ignored) {
+            }
+        }
+        return m;
+    }
+
+    private void susturmaYaz(String gid, Map<String, Long> m) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Long> e : m.entrySet()) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(e.getKey()).append(':').append(e.getValue());
+        }
+        depo.ayarYaz("sustur_" + gid, sb.toString());
+    }
+
+    /** uid bu grupta susturuldu mu? Kalan süre (ms), 0 = değil. */
+    public long susturKalan(String gid, String uid) {
+        Long bitis = susturmaOku(gid).get(uid);
+        if (bitis == null) return 0;
+        return Math.max(0, bitis - System.currentTimeMillis());
+    }
+
+    /** Kurucu bir üyeyi geçici susturur (varsayılan 15 dk): bu süre boyunca mesaj yazamaz. */
+    public Map<String, Object> grupSustur(String gid, String uid, int dakika) {
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (uid == null || uid.isEmpty()) return hata("Üye belirtilmedi");
+        if (uid.equals(kimlik.uid)) return hata("Kendini susturamazsın");
+        if (!grupSahibiMi(gid)) return hata("Susturmayı yalnızca grubu kuran yapabilir");
+        if (!uyeListesi(String.valueOf(s.get("uyeler"))).contains(uid)) return hata("Bu kişi grupta değil");
+        if (dakika <= 0) dakika = SUSTURMA_DK;
+        long bitis = System.currentTimeMillis() + dakika * 60000L;
+        Map<String, Long> m = susturmaOku(gid);
+        m.put(uid, bitis);
+        susturmaYaz(gid, m);
+        susturYayinla(gid, uid, bitis);
+        yenile();
+        return basarili("Susturuldu: " + dakika + " dk mesaj yazamaz");
+    }
+
+    public Map<String, Object> grupSusturKaldir(String gid, String uid) {
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (uid == null || uid.isEmpty()) return hata("Üye belirtilmedi");
+        if (!grupSahibiMi(gid)) return hata("Susturmayı yalnızca grubu kuran kaldırabilir");
+        Map<String, Long> m = susturmaOku(gid);
+        m.remove(uid);
+        susturmaYaz(gid, m);
+        susturYayinla(gid, uid, 0);
+        yenile();
+        return basarili("Susturma kaldırıldı");
+    }
+
+    private void susturYayinla(String gid, String uid, long bitis) {
+        if (ag == null || sohbetOku(gid) == null) return;
+        for (String u : uyeListesi(String.valueOf(sohbetOku(gid).get("uyeler")))) {
+            if (u.equals(kimlik.uid)) continue;
+            ag.gonder(u, Json.nesne("t", "grup_sustur", "gid", gid, "uid", uid, "bitis", bitis));
+        }
+    }
+
+    // ---------------- kullanıcı profili ----------------
+    /** Yaş veya istediğin kullanıcının profili: takma ad, hesap no, çevrimiçi, ortak gruplar. */
+    public Map<String, Object> kullaniciProfili(String uid) {
+        if (uid == null || uid.isEmpty()) return hata("Kişi belirtilmedi");
+        String ben = kimlik == null ? "" : kimlik.uid;
+        boolean kendim = uid.equals(ben);
+        Map<String, Object> k = depo.kisiOku(uid);
+        Map<String, Object> m = basarili("");
+        m.put("uid", uid);
+        m.put("ben", kendim);
+        if (kendim) {
+            m.put("nick", kimlik.nick);
+            m.put("kullanici", kimlik.kullanici);
+            m.put("cevrimici", true);
+            m.put("kisi", true);
+        } else if (k != null) {
+            m.put("nick", String.valueOf(k.get("nick")));
+            m.put("kullanici", String.valueOf(k.get("kullanici") == null ? "" : k.get("kullanici")));
+            m.put("cevrimici", ag != null && ag.cevrimici(uid));
+            m.put("kisi", (int) Json.alSayi(k, "onay", 0) == 1);
+        } else {
+            m.put("nick", uid);
+            m.put("kullanici", "");
+            m.put("cevrimici", ag != null && ag.cevrimici(uid));
+            m.put("kisi", false);
+        }
+        m.put("gruplar", ortakGruplar(uid, kendim));
+        return m;
+    }
+
+    private List<Object> ortakGruplar(String uid, boolean kendim) {
+        List<Object> l = new ArrayList<>();
+        try {
+            for (Map<String, Object> s : depo.sohbetler()) {
+                if (!"grup".equals(String.valueOf(s.get("tip")))) continue;
+                if (!kendim && !uyeListesi(String.valueOf(s.get("uyeler"))).contains(uid)) continue;
+                l.add(Json.nesne("id", s.get("id"), "ad", s.get("ad")));
+            }
+        } catch (Throwable ignored) {
+        }
+        return l;
+    }
+
     // ---------------- sesli oda yardımcıları ----------------
     public List<String> grupUyeUidlari(String gid) {
         List<String> l = new ArrayList<>();
@@ -863,6 +1164,7 @@ public final class Cekirdek implements Ag.Dinleyici {
                 String kad = Json.al(k, "a", "genel");
                 if (!kid.isEmpty()) {
                     depo.kanalEkle(kid, gid, kad);
+                    if (k.containsKey("g") || k.containsKey("y")) kanalIzinKaydet(gid, kid, k);
                     kanalVar = true;
                 }
             }
@@ -870,10 +1172,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             List<Object> tum = new ArrayList<>();
             tum.add(kimlik.uid);
             tum.addAll(uyeler);
-            List<Object> kanallar = new ArrayList<>();
-            for (Map<String, Object> k : depo.kanallar(gid)) {
-                kanallar.add(Json.nesne("id", k.get("id"), "ad", k.get("ad")));
-            }
+            List<Object> kanallar = kanalListesiIzinli(gid);
             for (String uid : uyeler) {
                 if (ag == null) break;
                 ag.gonder(uid, Json.nesne("t", "grup_katil", "gid", gid, "ad", ad,
@@ -916,6 +1215,8 @@ public final class Cekirdek implements Ag.Dinleyici {
             m.put("ben", false);
             m.put("cevrimici", ag != null && ag.cevrimici(uid));
             m.put("durum", "üye");
+            long sk = susturKalan(sohbet, uid);
+            if (sk > 0) m.put("susturma", (sk + 999) / 1000);
             liste.add(m);
         }
         for (String uid : davetli) {
@@ -942,6 +1243,8 @@ public final class Cekirdek implements Ag.Dinleyici {
         m.put("uyeler", u);
         m.put("kurucu", kurucu);
         m.put("benKurucu", kurucu.equals(kimlik.uid));
+        long benS = susturKalan(sohbet, kimlik.uid);
+        m.put("benSusturuldu", benS > 0 ? (benS + 999) / 1000 : 0);
         return m;
     }
 
@@ -993,9 +1296,11 @@ public final class Cekirdek implements Ag.Dinleyici {
         if (temiz.isEmpty()) return hata("Kanal adı geçersiz");
         String id = sohbet + "_" + temiz;
         depo.kanalEkle(id, sohbet, ad.trim());
+        Map<String, Object> iz = kanalIzinOku(sohbet, id);
         for (String uid : uyeListesi(String.valueOf(sohbetOku(sohbet) == null ? "" : sohbetOku(sohbet).get("uyeler")))) {
             if (ag != null) ag.gonder(uid, Json.nesne("t", "grup_kanal", "gid", sohbet,
-                    "kid", id, "ad", ad.trim()));
+                    "kid", id, "ad", ad.trim(),
+                    "g", iz.get("g"), "gc", iz.get("gc"), "y", iz.get("y"), "yc", iz.get("yc")));
         }
         yenile();
         Map<String, Object> m = basarili("Kanal oluşturuldu: " + ad.trim());
@@ -1075,6 +1380,8 @@ public final class Cekirdek implements Ag.Dinleyici {
             case "grup_at":
             case "grup_uyeler":
             case "grup_kanal":
+            case "grup_kanal_izin":
+            case "grup_sustur":
                 isler.execute(() -> gelenYonetim(uid, nick, pub, m));
                 break;
             case "oda_davet":
@@ -1205,7 +1512,10 @@ public final class Cekirdek implements Ag.Dinleyici {
                     Map<String, Object> k = castMap(o);
                     String kid = Json.al(k, "id", "");
                     String kad = Json.al(k, "ad", "");
-                    if (!kid.isEmpty()) depo.kanalEkle(kid, gid, kad.isEmpty() ? kid : kad);
+                    if (!kid.isEmpty()) {
+                        depo.kanalEkle(kid, gid, kad.isEmpty() ? kid : kad);
+                        if (k.containsKey("g") || k.containsKey("y")) kanalIzinKaydet(gid, kid, k);
+                    }
                 }
                 grupUyeleriYayinla(gid);
                 grupUyeBilgiGonder(gid, uid);
@@ -1272,6 +1582,46 @@ public final class Cekirdek implements Ag.Dinleyici {
                 if (gid.isEmpty() || kid.isEmpty()) return;
                 if (sohbetOku(gid) == null) return;
                 depo.kanalEkle(kid, gid, ad.isEmpty() ? kid : ad);
+                if (m.containsKey("g") || m.containsKey("y")) kanalIzinKaydet(gid, kid, m);
+                yenile();
+                break;
+            }
+            case "grup_kanal_izin": {
+                // Yalnız grubu kuranın izin değişikliği geçerlidir.
+                String gid = Json.al(m, "gid", "");
+                String kid = Json.al(m, "kid", "");
+                if (gid.isEmpty() || sohbetOku(gid) == null) return;
+                String kurucu = grupKurucu(gid);
+                if (kurucu.isEmpty()) {
+                    grupKurucuYaz(gid, uid);
+                    kurucu = uid;
+                }
+                if (!uid.equals(kurucu)) return;
+                kanalIzinKaydet(gid, kid, m);
+                yenile();
+                break;
+            }
+            case "grup_sustur": {
+                // Kurucu bir üyeyi geçici susturdu (bitis = bitiş zamanı, 0 = kaldırıldı).
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty() || sohbetOku(gid) == null) return;
+                String kurucu = grupKurucu(gid);
+                if (kurucu.isEmpty()) {
+                    grupKurucuYaz(gid, uid);
+                    kurucu = uid;
+                }
+                if (!uid.equals(kurucu)) return;
+                String hedef = Json.al(m, "uid", "");
+                long bitis = Json.alSayi(m, "bitis", 0);
+                if (hedef.isEmpty()) return;
+                Map<String, Long> sm = susturmaOku(gid);
+                if (bitis <= System.currentTimeMillis()) sm.remove(hedef);
+                else sm.put(hedef, bitis);
+                susturmaYaz(gid, sm);
+                if (hedef.equals(kimlik.uid)) {
+                    if (bitis > System.currentTimeMillis()) olay("toast", "Yönetici seni 15 dakika susturdu");
+                    else olay("toast", "Susturman kaldırıldı");
+                }
                 yenile();
                 break;
             }
@@ -1353,6 +1703,9 @@ public final class Cekirdek implements Ag.Dinleyici {
             if (k == null || (int) Json.alSayi(k, "onay", 0) != 1) {
                 return hata("Mesaj isteği kabul edilmeden yazamazsın");
             }
+        } else {
+            String neden = yazmaEngeli(sohbet, kanal == null ? "" : kanal);
+            if (neden != null) return hata(neden);
         }
         String id = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis();
@@ -1444,6 +1797,13 @@ public final class Cekirdek implements Ag.Dinleyici {
         }
         if ("dosya_bas".equals(t)) {
             String dosyaId = Json.al(m, "dosya", "");
+            Map<String, Object> sb = sohbetOku(sohbet);
+            if (sb != null && "grup".equals(String.valueOf(sb.get("tip")))) {
+                String kb = Json.al(m, "kanal", "");
+                if (!kanalGorunur(sohbet, kb, uid)) return;
+                if (!kanalYazabilir(sohbet, kb, uid)) return;
+                if (susturKalan(sohbet, uid) > 0) return;
+            }
             kanalGaranti(sohbet, Json.al(m, "kanal", ""));
             GelenDosya g = new GelenDosya();
             g.id = dosyaId;
@@ -1497,6 +1857,12 @@ public final class Cekirdek implements Ag.Dinleyici {
                 if (k == null || (int) Json.alSayi(k, "onay", 0) != 1) return; // istek kabul edilmeden mesaj yok
             }
             String kanalId = Json.al(m, "kanal", "");
+            if (grup) {
+                // Kanal izinleri + geçici susturma: yetkisiz yazılan mesaj kabul edilmez.
+                if (!kanalGorunur(sohbet, kanalId, uid)) return;
+                if (!kanalYazabilir(sohbet, kanalId, uid)) return;
+                if (susturKalan(sohbet, uid) > 0) return;
+            }
             kanalGaranti(sohbet, kanalId);
             Map<String, Object> kayit = new LinkedHashMap<>();
             kayit.put("id", id);
@@ -1586,6 +1952,9 @@ public final class Cekirdek implements Ag.Dinleyici {
             if (k == null || (int) Json.alSayi(k, "onay", 0) != 1) {
                 return hata("Mesaj isteği kabul edilmeden dosya gönderilemez");
             }
+        } else {
+            String neden = yazmaEngeli(sohbet, kanal == null ? "" : kanal);
+            if (neden != null) return hata(neden);
         }
         String ad = "dosya";
         String mime = "application/octet-stream";

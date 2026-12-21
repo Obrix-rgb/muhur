@@ -11,7 +11,7 @@ APKSIGNER=$(command -v apksigner)
 
 SURUM=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/AndroidManifest.xml | head -1)
 KOD=$(sed -n 's/.*android:versionCode="\([^"]*\)".*/\1/p' app/AndroidManifest.xml | head -1)
-CIKTI=${1:-$(dirname "$0")/../Muhur-$SURUM.apk}
+CIKTI=${1:-/home/agora/APK/Muhur-$SURUM.apk}
 
 rm -rf yap
 mkdir -p yap/compiled yap/gen yap/classes yap/dex yap/stage

@@ -658,12 +658,11 @@
     }
     var acikKanal = (S.sohbet === id) ? S.kanal : null;
     var h = '<div class="yan-grup-baslik">Metin kanalları</div>';
-    h += '<button class="yan-kanal' + (acikKanal === '' ? ' aktif' : '') + '" data-kanal="">' +
-      '<span class="kanal-isaret">#</span>genel</button>';
     kanallar.forEach(function (k) {
-      if (k.ad === 'genel') return;
-      h += '<button class="yan-kanal' + (acikKanal === k.id ? ' aktif' : '') + '" data-kanal="' +
-        kacis(k.id) + '"><span class="kanal-isaret">#</span>' + kacis(k.ad) + '</button>';
+      var kid = (k.ad === 'genel') ? '' : k.id;
+      h += '<button class="yan-kanal' + (acikKanal === kid ? ' aktif' : '') + '" data-kanal="' +
+        kacis(kid) + '"><span class="kanal-isaret">#</span>' + kacis(k.ad) +
+        (k.yazabilir === false ? ' <span class="kanal-kilit">🔒</span>' : '') + '</button>';
     });
     h += '<button class="yan-kanal ekle" id="yan-kanal-ekle"><span class="kanal-isaret">＋</span>kanal ekle</button>';
     h += '<div class="yan-grup-baslik">Sesli</div>';
@@ -672,6 +671,7 @@
     h += '<button class="yan-kanal" id="yan-uyeler"><span class="kanal-isaret">👥</span>Üyeler · ' +
       grupUyeSayisi(s) + '</button>';
     h += '<button class="yan-kanal" id="yan-uye-ekle"><span class="kanal-isaret">＋</span>Üye ekle</button>';
+    h += '<button class="yan-kanal" id="yan-kanal-izinler"><span class="kanal-isaret">🔒</span>Kanal izinleri</button>';
     h += '<div class="yan-alt"><button class="yan-dgm2" id="yan-sunucu-davet">🔗 Davet kodum</button>' +
       '<button class="yan-dgm2" id="yan-sunucu-qr">▦ Davet QR\'ım</button></div>';
     ic.innerHTML = h;
@@ -689,6 +689,8 @@
     if (uy) uy.addEventListener('click', function () { uyePaneli(id); });
     var ue = document.getElementById('yan-uye-ekle');
     if (ue) ue.addEventListener('click', function () { uyePaneli(id); });
+    var ki = document.getElementById('yan-kanal-izinler');
+    if (ki) ki.addEventListener('click', function () { kanalIzinPaneli(id); });
     var sd = document.getElementById('yan-sunucu-davet');
     if (sd) sd.addEventListener('click', function () { grupDavetPaneli(id); });
     var sq = document.getElementById('yan-sunucu-qr');
@@ -1382,11 +1384,16 @@
     var k = S.kisiler.filter(function (x) { return x.uid === uid; })[0] || { uid: uid, nick: uid };
     panel('<h3>' + kacis(k.nick || k.kullanici || uid) + '</h3>' +
       '<div class="dikey-satir"><span>Kimlik</span><span class="deger">' + kacis(uid) + '</span></div>' +
+      '<div class="satir" id="p-profil"><div class="satir-orta"><div class="satir-ad">👤 Kullanıcı profili</div>' +
+      '<div class="satir-alt">Hesap numarası, ortak gruplar, arama</div></div></div>' +
       '<div class="satir" id="p-ac"><div class="satir-orta"><div class="satir-ad">Sohbeti aç</div></div></div>' +
       '<div class="satir" id="p-sil"><div class="satir-orta"><div class="satir-ad" ' +
       'style="color:#FFB3AE">Kişiyi sil</div><div class="satir-alt">Mesajlar da silinir</div></div></div>' +
       '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
     document.getElementById('p-kapat').addEventListener('click', panelKapat);
+    document.getElementById('p-profil').addEventListener('click', function () {
+      profilPaneli(uid);
+    });
     document.getElementById('p-ac').addEventListener('click', function () {
       panelKapat();
       sohbetAc(uid, '');
@@ -1504,6 +1511,18 @@
     }
     $('#btn-arama').classList.toggle('gizli', grup);
     $('#btn-video').classList.toggle('gizli', grup);
+    // kanal yazma kilidi: yazma izni yoksa giriş kutusu kapanır
+    var mk = document.getElementById('metin');
+    if (mk) {
+      var kilitli = false;
+      if (grup) {
+        var kl = S.kanallar || S.kanalOnbellek[s.id] || [];
+        var ak = kl.filter(function (x) { return ((x.ad === 'genel') ? '' : x.id) === (S.kanal || ''); })[0];
+        kilitli = !!(ak && ak.yazabilir === false);
+      }
+      mk.placeholder = kilitli ? 'Bu kanalda yazma iznin yok' : 'Mesaj yaz…';
+      try { mk.disabled = kilitli; } catch (e) {}
+    }
     guncelleSohbetDurum();
   }
 
@@ -1603,6 +1622,12 @@
       h += balon(m, grupMu);
     });
     kap.innerHTML = h;
+    $$('#mesaj-alani [data-gonderen]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var gid = (S.sohbet && String(S.sohbet).substring(0, 2) === 'g_') ? S.sohbet : null;
+        profilPaneli(el.getAttribute('data-gonderen'), gid);
+      });
+    });
     $$('#mesaj-alani img[data-buyuk]').forEach(function (i) {
       i.addEventListener('click', function () {
         panel('<div style="text-align:center"><img src="' + i.getAttribute('src') +
@@ -1618,7 +1643,8 @@
     var ic = '';
     if (grupMu && !giden && m.gonderen) {
       var k = S.kisiler.filter(function (x) { return x.uid === m.gonderen; })[0];
-      ic += '<div class="gonderen">' + kacis(k ? (k.nick || k.kullanici) : m.gonderen) + '</div>';
+      ic += '<div class="gonderen" data-gonderen="' + kacis(m.gonderen) + '">' +
+        kacis(k ? (k.nick || k.kullanici) : m.gonderen) + '</div>';
     }
     var tur = m.tur || 'metin';
     if (tur === 'resim') {
@@ -1717,6 +1743,16 @@
     yukleAna();
   });
 
+  // sohbet başlığına dokun: birebirde profil, grupta üyeler
+  ['#sohbet-avatar', '#sohbet-ad'].forEach(function (sel) {
+    var el = $(sel);
+    if (el) el.addEventListener('click', function () {
+      if (!S.sohbet) return;
+      if (String(S.sohbet).substring(0, 2) === 'g_') uyePaneli(S.sohbet);
+      else profilPaneli(S.sohbet);
+    });
+  });
+
   $('#btn-arama').addEventListener('click', function () {
     aramaYap(false);
   });
@@ -1753,6 +1789,10 @@
       '<div class="dikey-satir"><span>Tür</span><span class="deger">' +
       (grup ? 'grup (üye sayısı ' + String(s.uyeler || '').split(',').filter(Boolean).length + ')' : 'birebir') +
       '</span></div>';
+    if (!grup) {
+      h += '<div class="satir" id="p-sb-profil"><div class="satir-orta"><div class="satir-ad">' +
+        '👤 Kullanıcı profili</div><div class="satir-alt">Hesap numarası, ortak gruplar, arama</div></div></div>';
+    }
     if (grup) {
       h += '<div class="dugme-satir"><button id="p-uye">👥 Üyeler (' +
         (String(s.uyeler || '').split(',').filter(Boolean).length + 1) + ')</button>' +
@@ -1768,6 +1808,8 @@
       $('#p-kanal').addEventListener('click', function () { panelKapat(); kanalPaneli(); });
       $('#p-uye').addEventListener('click', uyePaneli);
     }
+    var sbp = document.getElementById('p-sb-profil');
+    if (sbp) sbp.addEventListener('click', function () { panelKapat(); profilPaneli(S.sohbet); });
     $('#p-temizle').addEventListener('click', function () {
       cagir('sohbetSil', { a: S.sohbet }).then(function (r) {
         panelKapat();
@@ -1791,6 +1833,232 @@
     });
   });
 
+  // ---------------------------------------------------------------- kullanıcı profili
+  function profilPaneli(uid, gid) {
+    var istekler = [cagir('kullaniciProfili', { a: uid })];
+    istekler.push(gid ? cagir('grupUyeler', { a: gid }) : Promise.resolve(null));
+    Promise.all(istekler).then(function (rr) {
+      var r = rr[0] || {};
+      var uy = rr[1];
+      if (!r.ok) return toast(r.hata || 'Profil alınamadı');
+      var cev = !!r.cevrimici;
+      var h = '<h3>Kullanıcı profili</h3>' +
+        '<div class="profil-kafa">' +
+        '<div class="avatar buyuk" style="background:' + renk(uid) + '">' + kacis(bas(r.nick || uid)) + '</div>' +
+        '<div class="profil-orta"><div class="profil-ad">' + kacis(r.nick || uid) + '</div>' +
+        '<div class="satir-alt">' + (cev ? 'çevrimiçi' : 'çevrimdışı') + '</div></div></div>' +
+        '<div class="dikey-satir"><span>Hesap numarası</span><span class="deger" id="p-profil-no">' +
+        kacis(r.kullanici || '—') + '</span></div>' +
+        '<div class="dikey-satir"><span>Kimlik</span><span class="deger">' + kacis(uid) + '</span></div>';
+      var gruplar = r.gruplar || [];
+      if (gruplar.length) {
+        h += '<div class="dikey-satir"><span>Ortak gruplar</span><span class="deger">' +
+          kacis(gruplar.map(function (g) { return g.ad; }).join(', ')) + '</span></div>';
+      }
+      if (!r.ben) {
+        if (r.kisi) {
+          h += '<div class="dugme-satir">' +
+            '<button class="birincil" id="p-profil-yaz">✉ Mesaj</button>' +
+            '<button id="p-profil-ses">📞 Sesli</button>' +
+            '<button id="p-profil-video">📹 Görüntülü</button></div>';
+        } else {
+          h += '<div class="ipucu">Bu kişiyle henüz mesajlaşma onayı yok.</div>';
+        }
+        if (r.kullanici) {
+          h += '<button class="mini" id="p-profil-kopyala" style="width:100%;margin-top:8px">' +
+            'Hesap numarasını kopyala</button>';
+        }
+      }
+      var yonetici = !!(uy && uy.benKurucu && gid && !r.ben);
+      var sust = false;
+      if (uy && uy.liste) {
+        var satir = uy.liste.filter(function (x) { return x.uid === uid; })[0];
+        sust = !!(satir && satir.susturma);
+      }
+      if (yonetici) {
+        h += '<div class="yan-grup-baslik">Yönetici işlemleri</div>';
+        h += '<div class="dugme-satir">' +
+          (sust
+            ? '<button class="mini" id="p-profil-sustur-kaldir">Susturmayı kaldır</button>'
+            : '<button class="mini" id="p-profil-sustur">🔇 15 dk sustur</button>') +
+          '<button class="mini tehlike" id="p-profil-at">Gruptan at</button>' +
+          '<button class="mini tehlike" id="p-profil-ban">Banla</button></div>';
+      }
+      h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
+      panel(h);
+
+      var y = document.getElementById('p-profil-yaz');
+      if (y) y.addEventListener('click', function () { panelKapat(); sohbetAc(uid, ''); });
+      var ss = document.getElementById('p-profil-ses');
+      if (ss) ss.addEventListener('click', function () { panelKapat(); aramaYap(false, uid); });
+      var vd = document.getElementById('p-profil-video');
+      if (vd) vd.addEventListener('click', function () { panelKapat(); aramaYap(true, uid); });
+      var kp = document.getElementById('p-profil-kopyala');
+      if (kp) kp.addEventListener('click', function () { kopyala(r.kullanici || ''); });
+      var su = document.getElementById('p-profil-sustur');
+      if (su) su.addEventListener('click', function () {
+        cagir('grupSustur', { a: gid, b: uid, dk: 15 }).then(function (x) {
+          toast(x.ok ? (x.mesaj || 'Susturuldu') : (x.hata || 'Susturulamadı'));
+          if (x.ok) profilPaneli(uid, gid);
+        });
+      });
+      var sk = document.getElementById('p-profil-sustur-kaldir');
+      if (sk) sk.addEventListener('click', function () {
+        cagir('grupSusturKaldir', { a: gid, b: uid }).then(function (x) {
+          toast(x.ok ? (x.mesaj || 'Susturma kaldırıldı') : (x.hata || 'Kaldırılamadı'));
+          if (x.ok) profilPaneli(uid, gid);
+        });
+      });
+      var at = document.getElementById('p-profil-at');
+      if (at) at.addEventListener('click', function () {
+        cagir('grupUyeAt', { a: gid, b: uid, ban: false }).then(function (x) {
+          toast(x.ok ? (x.mesaj || 'Gruptan atıldı') : (x.hata || 'Atılamadı'));
+          if (x.ok) { panelKapat(); yukleAna(); }
+        });
+      });
+      var bn = document.getElementById('p-profil-ban');
+      if (bn) bn.addEventListener('click', function () {
+        cagir('grupUyeBanla', { a: gid, b: uid }).then(function (x) {
+          toast(x.ok ? (x.mesaj || 'Yasaklandı') : (x.hata || 'Yasaklanamadı'));
+          if (x.ok) { panelKapat(); yukleAna(); }
+        });
+      });
+      document.getElementById('p-kapat').addEventListener('click', panelKapat);
+    });
+  }
+
+  // ---------------------------------------------------------------- kanal izinleri (yönetici)
+  function izinYazi(kim, liste) {
+    if (kim === 'yonetici') return 'yalnız yönetici';
+    if (kim === 'secili') {
+      if (!liste || !liste.length) return 'seçili üye yok';
+      return liste.map(function (u) {
+        var k = S.kisiler.filter(function (x) { return x.uid === u; })[0];
+        return k ? (k.nick || k.kullanici) : u;
+      }).join(', ');
+    }
+    return 'herkes';
+  }
+
+  function kanalIzinPaneli(gid) {
+    Promise.all([cagir('kanallar', { a: gid }), cagir('grupUyeler', { a: gid })]).then(function (rr) {
+      var kl = (rr[0] && rr[0].liste) || [];
+      var uy = rr[1] || {};
+      if (!uy.benKurucu) {
+        panel('<h3>Kanal izinleri</h3><div class="ipucu">Kanal izinlerini yalnızca grubu kuran ' +
+          '(yönetici) değiştirebilir.</div><div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
+        document.getElementById('p-kapat').addEventListener('click', panelKapat);
+        return;
+      }
+      var h = '<h3>Kanal izinleri</h3><div class="ipucu">Her kanal için kimlerin görebileceğini ve ' +
+        'kimlerin yazabileceğini sen belirle. Değişiklikler gruptaki herkese uygulanır.</div>';
+      kl.forEach(function (k, i) {
+        var kid = (k.ad === 'genel') ? '' : k.id;
+        h += '<div class="satir" data-izin-kanal="' + kacis(kid) + '" id="p-izin-' + i + '">' +
+          '<div class="satir-orta"><div class="satir-ad"># ' + kacis(k.ad) + '</div>' +
+          '<div class="satir-alt">Gören: ' + kacis(izinYazi(k.g, k.gc)) + ' · Yazan: ' +
+          kacis(izinYazi(k.y, k.yc)) + '</div></div>' +
+          '<button class="mini vurgulu">Düzenle</button></div>';
+      });
+      if (!kl.length) h += '<div class="ipucu">Görünen kanal yok.</div>';
+      h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
+      panel(h);
+      kl.forEach(function (k, i) {
+        var el = document.getElementById('p-izin-' + i);
+        if (!el) return;
+        el.addEventListener('click', function () {
+          var kid = (k.ad === 'genel') ? '' : k.id;
+          kanalIzinDuzenle(gid, kid, k.ad, kl, uy);
+        });
+      });
+      document.getElementById('p-kapat').addEventListener('click', panelKapat);
+    });
+  }
+
+  function kanalIzinDuzenle(gid, kid, ad, kl, uy) {
+    var mev = kl.filter(function (x) { return ((x.ad === 'genel') ? '' : x.id) === kid; })[0] || {};
+    var durum = {
+      g: mev.g || 'herkes', y: mev.y || 'herkes',
+      gc: (mev.gc || []).slice(), yc: (mev.yc || []).slice()
+    };
+    var uyeler = (uy.uyeler || []).filter(function (u) { return u && u !== S.uid; });
+    function uad(u) {
+      var l = (uy.liste || []).filter(function (x) { return x.uid === u; })[0];
+      return l ? (l.nick || u) : u;
+    }
+    function secenek(alan, etiket, aciklama, secId) {
+      var h = '<label>' + etiket + '</label>' +
+        '<div class="yasli-secim" id="' + secId + '">';
+      [['herkes', 'Herkes'], ['yonetici', 'Sadece yönetici'], ['secili', 'Seçili üyeler']].forEach(function (s) {
+        h += '<button class="mini' + (durum[alan] === s[0] ? ' vurgulu' : '') +
+          '" data-secim="' + alan + '" data-deger="' + s[0] + '">' + s[1] + '</button>';
+      });
+      h += '</div>';
+      h += '<div class="uye-secim' + (durum[alan] === 'secili' ? '' : ' gizli') + '" id="' + secId + '-liste">';
+      uyeler.forEach(function (u) {
+        var sec = (durum[alan + 'c'] || []).indexOf(u) >= 0;
+        h += '<label class="secim' + (sec ? ' secilmis' : '') + '">' +
+          '<input type="checkbox" data-uye="' + alan + '" value="' + kacis(u) + '"' +
+          (sec ? ' checked' : '') + '>' +
+          '<div class="avatar kucuk" style="background:' + renk(u) + '">' +
+          kacis(bas(uad(u))) + '</div>' +
+          '<div style="flex:1">' + kacis(uad(u)) + '</div></label>';
+      });
+      if (!uyeler.length) h += '<div class="ipucu">Bu grupta başka üye yok.</div>';
+      return h + '</div>' + (aciklama ? '<div class="ipucu">' + aciklama + '</div>' : '');
+    }
+    function ciz() {
+      panel('<h3># ' + kacis(ad) + ' · kanal izinleri</h3>' +
+        secenek('g', 'Bu kanalı kimler görebilir?', '', 'p-izin-sec-g') +
+        secenek('y', 'Bu kanala kimler yazabilir?', 'Yönetici (grubu kuran) her zaman görür ve yazar.',
+          'p-izin-sec-y') +
+        '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
+        '<button class="birincil" id="p-izin-kaydet">Kaydet</button></div>');
+
+      function secimBagla(secId, alan) {
+        var kap = document.getElementById(secId);
+        if (!kap) return;
+        kap.addEventListener('click', function (ev) {
+          var b = ev.target && ev.target.getAttribute ? ev.target : null;
+          var selv = null;
+          if (b && b.getAttribute && b.getAttribute('data-secim')) {
+            selv = b.getAttribute('data-deger');
+          }
+          if (!selv && b && b.getAttribute) selv = b.getAttribute('data-deger');
+          if (!selv) return;
+          durum[alan] = selv;
+          ciz();
+        });
+      }
+      secimBagla('p-izin-sec-g', 'g');
+      secimBagla('p-izin-sec-y', 'y');
+
+      $$('#panel [data-uye]').forEach(function (c) {
+        c.addEventListener('change', function () {
+          var alan = c.getAttribute('data-uye');
+          var arr = durum[alan + 'c'];
+          var i = arr.indexOf(c.value);
+          if (c.checked && i < 0) arr.push(c.value);
+          if (!c.checked && i >= 0) arr.splice(i, 1);
+        });
+      });
+      document.getElementById('p-iptal').addEventListener('click', function () { kanalIzinPaneli(gid); });
+      document.getElementById('p-izin-kaydet').addEventListener('click', function () {
+        cagir('kanalIzinAyarla', {
+          a: gid, b: kid, c: durum.g, y: durum.y, gc: durum.gc, yc: durum.yc
+        }).then(function (x) {
+          toast(x.ok ? (x.mesaj || 'Kanal izinleri kaydedildi') : (x.hata || 'Kaydedilemedi'));
+          if (x.ok) {
+            delete S.kanalOnbellek[gid];
+            kanallariYukle(gid, function () { cizYan(); });
+            kanalIzinPaneli(gid);
+          }
+        });
+      });
+    }
+    ciz();
+  }
+
   function uyePaneli(grupId) {
     var gid = grupId || S.sohbet;
     cagir('grupUyeler', { a: gid }).then(function (r) {
@@ -1799,21 +2067,52 @@
       var uyeSet = {};
       (r.uyeler || []).forEach(function (u) { uyeSet[u] = true; });
       var h = '<h3>Üyeler (' + (r.sayi || liste.length) + ')</h3>';
-      if (r.benKurucu) h += '<div class="ipucu">Bu grubu sen kurdun: üyeleri atabilir ya da yasaklayabilirsin.</div>';
+      if (r.benKurucu) h += '<div class="ipucu">Bu grubu sen kurdun: üyeleri susturabilir, atabilir ya da ' +
+        'yasaklayabilirsin. Addan profile bakabilirsin.</div>';
+      if (r.benSusturuldu) h += '<div class="ipucu" style="color:#FFB3AE">Susturuldun: ' +
+        Math.ceil(r.benSusturuldu / 60) + ' dk boyunca mesaj yazamazsın.</div>';
       liste.forEach(function (m) {
         var yonet = '';
         if (r.benKurucu && !m.ben && m.durum === 'üye') {
           yonet = '<span class="uye-dgm">' +
+            (m.susturma
+              ? '<button class="mini" data-sustur-kaldir="' + kacis(m.uid) + '">Aç</button>'
+              : '<button class="mini" data-sustur="' + kacis(m.uid) + '">🔇</button>') +
             '<button class="mini" data-at="' + kacis(m.uid) + '">At</button>' +
             '<button class="mini tehlike" data-ban="' + kacis(m.uid) + '">Ban</button></span>';
         }
         h += '<div class="satir">' +
           '<div class="avatar kucuk" style="background:' + renk(m.uid) + '">' +
           kacis(bas(m.nick || m.uid)) + '</div>' +
-          '<div class="satir-orta"><div class="satir-ad">' + kacis(m.nick || m.uid) +
+          '<div class="satir-orta" id="p-uye-' + kacis(m.uid) + '" data-profil="' + kacis(m.uid) + '">' +
+          '<div class="satir-ad">' + kacis(m.nick || m.uid) +
           (m.ben ? ' <span class="etiket">sen</span>' : '') + '</div>' +
-          '<div class="satir-alt">' + kacis(m.uid) + ' · ' + kacis(m.durum || '') + '</div></div>' +
+          '<div class="satir-alt">' + kacis(m.uid) + ' · ' + kacis(m.durum || '') +
+          (m.susturma ? ' · 🔇 ' + Math.ceil(m.susturma / 60) + ' dk' : '') + '</div></div>' +
           (m.cevrimici && !m.ben ? '<span class="nokta acik"></span>' : '') + yonet + '</div>';
+      });
+      liste.forEach(function (m) {
+        if (m.ben) return;
+        var el = document.getElementById('p-uye-' + m.uid);
+        if (el) el.addEventListener('click', function () { profilPaneli(m.uid, gid); });
+      });
+      $$('#panel [data-sustur]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-sustur');
+          cagir('grupSustur', { a: gid, b: uid, dk: 15 }).then(function (x) {
+            toast(x.ok ? (x.mesaj || 'Susturuldu') : (x.hata || 'Susturulamadı'));
+            if (x.ok) uyePaneli(gid);
+          });
+        });
+      });
+      $$('#panel [data-sustur-kaldir]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-sustur-kaldir');
+          cagir('grupSusturKaldir', { a: gid, b: uid }).then(function (x) {
+            toast(x.ok ? (x.mesaj || 'Susturma kaldırıldı') : (x.hata || 'Kaldırılamadı'));
+            if (x.ok) uyePaneli(gid);
+          });
+        });
       });
       h += '<label style="margin-top:14px">Gruba üye ekle (davet gönderilir)</label>';
       var aday = S.kisiler.filter(function (k) {

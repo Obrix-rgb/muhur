@@ -123,6 +123,21 @@ public final class Kopru {
                 return cek.grupUyeAt(s1, s2, Json.alBool(a, "ban", false));
             case "grupUyeBanla":
                 return cek.grupUyeAt(s1, s2, true);
+            case "grupSustur":
+                return cek.grupSustur(s1, s2, (int) Json.alSayi(a, "dk", Cekirdek.SUSTURMA_DK));
+            case "grupSusturKaldir":
+                return cek.grupSusturKaldir(s1, s2);
+            case "kullaniciProfili":
+                return cek.kullaniciProfili(s1);
+            case "kanalIzinAyarla": {
+                List<String> gc = new ArrayList<>();
+                for (Object o : Json.alDizi(a, "gc")) gc.add(String.valueOf(o));
+                List<String> yc = new ArrayList<>();
+                for (Object o : Json.alDizi(a, "yc")) yc.add(String.valueOf(o));
+                return cek.kanalIzinAyarla(s1, s2, s3, gc, Json.al(a, "y", "herkes"), yc);
+            }
+            case "kanalIzin":
+                return cek.kanalIzinOku(s1, s2);
             case "aramaGecmisi":
                 return cek.aramaGecmisi();
             case "aramaGecmisiTemizle":
@@ -157,7 +172,7 @@ public final class Kopru {
             }
             case "kanallar": {
                 Map<String, Object> m = Cekirdek.basarili("");
-                m.put("liste", cek.depo.kanallar(s1));
+                m.put("liste", cek.gorunurKanallar(s1));
                 return m;
             }
             case "sohbetSil":

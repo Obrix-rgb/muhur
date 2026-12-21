@@ -30,7 +30,14 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **Arama geçmişi**: gelen/giden, sesli/görüntülü, süre ve sonuç kaydı (Ayarlar değil —
   Mesajlar yan sütunu → 🕘 Arama geçmişi).
 - **Grup yönetimi**: grubu kuran üye, üyeleri atabilir ya da yasaklayabilir (yasaklı üye
-  QR/kodla geri giremez).
+  QR/kodla geri giremez). Ayrıca bir üyeyi **15 dakikalık geçici susturmaya** alabilir
+  (süre boyunca mesaj/dosya yazamaz; üyelere sinyalle dağıtılır, kurucu süreyi erken kaldırabilir).
+- **Kanal izinleri (yönetici)**: her kanal için görünürlük (herkes / yalnız yönetici / seçili üyeler)
+  ve yazma izni ayrı ayrı ayarlanır; değişiklikler gruptaki herkese yayınlanır, yetkisiz yazılan
+  mesajlar karşı tarafta kabul edilmez. Görünmeyen kanallar yan sütunda hiç görünmez.
+- **Kullanıcı profili**: üyeye/kişiye dokununca takma ad, 11 haneli hesap numarası, çevrimiçi
+  durumu ve ortak gruplar; oradan mesaj gönderme, sesli/görüntülü arama ve (yönetici isen)
+  susturma/atma/banlama.
 - **Grup daveti (QR / kod)**: grup ayarlarından üretilen `MHRG1…` kodu ya da QR okutulunca
   onay beklemeden doğrudan gruba katılınır (kanallar, üyeler ve bağlantı adresleri kodun içinde).
 - **Görüntülü arama ekranı**: karşı taraf tam ekran, kendi kameran sağ üstte küçük pencerede;
