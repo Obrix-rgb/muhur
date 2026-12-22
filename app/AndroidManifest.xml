@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.obrix.muhur"
-    android:versionCode="10701"
-    android:versionName="1.7.1">
+    android:versionCode="10800"
+    android:versionName="1.8.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
 
@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
@@ -46,6 +48,15 @@
             android:name=".DinleServisi"
             android:exported="false"
             android:foregroundServiceType="dataSync"/>
+
+        <service
+            android:name=".AramaServisi"
+            android:exported="false"
+            android:foregroundServiceType="camera|microphone"/>
+
+        <receiver
+            android:name=".OtoKapatAlimi"
+            android:exported="false"/>
 
         <provider
             android:name=".ApkProvider"

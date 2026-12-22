@@ -14,7 +14,7 @@ import java.util.Map;
 /** Tüm veri cihazda: SQLite. Sunucu yok, bulut yok, senkron yok. */
 public final class Depo extends SQLiteOpenHelper {
     private static final String AD = "obrix_messages.db";
-    private static final int SURUM = 4;
+    private static final int SURUM = 5;
 
     /** Disk içerik anahtarı (paroladan türetilir, yalnız RAM'de durur). */
     private static volatile byte[] kasa;
@@ -64,7 +64,8 @@ public final class Depo extends SQLiteOpenHelper {
                 + " olusturma INTEGER DEFAULT 0)");
         db.execSQL("CREATE TABLE mesaj (id TEXT PRIMARY KEY, sohbet TEXT, kanal TEXT DEFAULT '',"
                 + " yon TEXT, tur TEXT, govde TEXT, dosya TEXT, ad TEXT, boy INTEGER DEFAULT 0,"
-                + " mime TEXT, ts INTEGER, durum TEXT, gonderen TEXT, ek TEXT)");
+                + " mime TEXT, ts INTEGER, durum TEXT, gonderen TEXT, ek TEXT,"
+                + " duzenlendi INTEGER DEFAULT 0, gecmis TEXT DEFAULT '')");
         db.execSQL("CREATE INDEX mesaj_sohbet ON mesaj(sohbet, kanal, ts)");
         db.execSQL("CREATE TABLE ayar (k TEXT PRIMARY KEY, v TEXT)");
         db.execSQL("CREATE TABLE istek (id TEXT PRIMARY KEY, tip TEXT, uid TEXT, nick TEXT,"
@@ -73,6 +74,9 @@ public final class Depo extends SQLiteOpenHelper {
                 + " PRIMARY KEY(gid, uid))");
         db.execSQL("CREATE TABLE arama_kayit (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, nick TEXT,"
                 + " video INTEGER DEFAULT 0, yon TEXT, sonuc TEXT, sure INTEGER DEFAULT 0, ts INTEGER DEFAULT 0)");
+        db.execSQL("CREATE TABLE katilma (gid TEXT, uid TEXT, nick TEXT, kullanici TEXT, pub TEXT,"
+                + " onion TEXT, port INTEGER DEFAULT 0, ad TEXT, yon TEXT, ts INTEGER DEFAULT 0,"
+                + " PRIMARY KEY(gid, uid))");
     }
 
     @Override
@@ -98,6 +102,15 @@ public final class Depo extends SQLiteOpenHelper {
                 db.execSQL("CREATE TABLE IF NOT EXISTS arama_kayit (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                         + " uid TEXT, nick TEXT, video INTEGER DEFAULT 0, yon TEXT, sonuc TEXT,"
                         + " sure INTEGER DEFAULT 0, ts INTEGER DEFAULT 0)");
+            } catch (Exception ignored) {}
+        }
+        if (eski < 5) {
+            try { db.execSQL("ALTER TABLE mesaj ADD COLUMN duzenlendi INTEGER DEFAULT 0"); } catch (Exception ignored) {}
+            try { db.execSQL("ALTER TABLE mesaj ADD COLUMN gecmis TEXT DEFAULT ''"); } catch (Exception ignored) {}
+            try {
+                db.execSQL("CREATE TABLE IF NOT EXISTS katilma (gid TEXT, uid TEXT, nick TEXT,"
+                        + " kullanici TEXT, pub TEXT, onion TEXT, port INTEGER DEFAULT 0, ad TEXT,"
+                        + " yon TEXT, ts INTEGER DEFAULT 0, PRIMARY KEY(gid, uid))");
             } catch (Exception ignored) {}
         }
     }
@@ -427,6 +440,8 @@ public final class Depo extends SQLiteOpenHelper {
         v.put("durum", m.get("durum") == null ? "" : String.valueOf(m.get("durum")));
         v.put("gonderen", m.get("gonderen") == null ? "" : String.valueOf(m.get("gonderen")));
         v.put("ek", m.get("ek") == null ? "" : String.valueOf(m.get("ek")));
+        v.put("duzenlendi", 0);
+        v.put("gecmis", "");
         getWritableDatabase().insertWithOnConflict("mesaj", null, v, SQLiteDatabase.CONFLICT_REPLACE);
         ContentValues s = new ContentValues();
         s.put("son_zaman", Json.alSayi(m, "ts", System.currentTimeMillis()));
@@ -437,6 +452,69 @@ public final class Depo extends SQLiteOpenHelper {
         ContentValues v = new ContentValues();
         v.put("durum", durum);
         getWritableDatabase().update("mesaj", v, "id=?", new String[]{id});
+    }
+
+    /** Mesajın gönderen ve sohbeti (düzenleme yetkisi denetimi için). */
+    public String[] mesajSahibi(String id) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT gonderen,sohbet,kanal,ts,tur FROM mesaj WHERE id=? LIMIT 1", new String[]{id})) {
+            if (c.moveToFirst()) return new String[]{c.getString(0), c.getString(1),
+                    c.getString(2), String.valueOf(c.getLong(3)), c.getString(4)};
+        }
+        return null;
+    }
+
+    /** Durum yalnız ileri gider: okundu → teslim/gönderildi ile geri düşmez. */
+    public void mesajDurumYukselt(String id, String durum) {
+        getWritableDatabase().execSQL(
+                "UPDATE mesaj SET durum=? WHERE id=? AND durum<>'okundu'",
+                new Object[]{durum, id});
+    }
+
+    /** Karşı taraf okudum dedi: bu sohbetteki giden mesajlarımız okundu olur. */
+    public int gidenleriOkundu(String sohbet, String kanal) {
+        ContentValues v = new ContentValues();
+        v.put("durum", "okundu");
+        if (kanal == null) {
+            return getWritableDatabase().update("mesaj", v,
+                    "sohbet=? AND yon='giden' AND durum<>'okundu' AND durum<>'gonderiliyor'",
+                    new String[]{sohbet});
+        }
+        return getWritableDatabase().update("mesaj", v,
+                "sohbet=? AND kanal=? AND yon='giden' AND durum<>'okundu' AND durum<>'gonderiliyor'",
+                new String[]{sohbet, kanal});
+    }
+
+    /**
+     * Mesajı düzenler; önceki hâli (eski metin + düzenleme zamanı) gecmis alanına eklenir.
+     * Gecmis, JSON dizi olarak şifreli saklanır: [{"g":"eski metin","s":zaman}].
+     */
+    public boolean mesajDuzenle(String id, String yeniGovde, long zaman) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT govde,gecmis FROM mesaj WHERE id=? LIMIT 1", new String[]{id})) {
+            if (!c.moveToFirst()) return false;
+            String eski = kasaOku(c.getString(0));
+            String gecmisDuz = kasaOku(c.getString(1));
+            List<Object> gecmis = new ArrayList<>();
+            if (gecmisDuz != null && !gecmisDuz.trim().isEmpty()) {
+                try {
+                    Object o = Json.ayristir(gecmisDuz);
+                    if (o instanceof List) {
+                        for (Object x : (List<?>) o) gecmis.add(x);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            gecmis.add(Json.nesne("g", eski, "s", zaman));
+            ContentValues v = new ContentValues();
+            v.put("govde", kasaYaz(yeniGovde == null ? "" : yeniGovde));
+            v.put("gecmis", kasaYaz(Json.yaz(gecmis)));
+            v.put("duzenlendi", zaman);
+            getWritableDatabase().update("mesaj", v, "id=?", new String[]{id});
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public void tumunuOkundu(String sohbet, String kanal) {
@@ -454,7 +532,8 @@ public final class Depo extends SQLiteOpenHelper {
 
     public List<Map<String, Object>> mesajlar(String sohbet, String kanal, int limit, int offset) {
         List<Map<String, Object>> l = new ArrayList<>();
-        String sql = "SELECT id,yon,tur,govde,dosya,ad,boy,mime,ts,durum,gonderen,kanal,ek FROM mesaj"
+        String sql = "SELECT id,yon,tur,govde,dosya,ad,boy,mime,ts,durum,gonderen,kanal,ek,"
+                + "duzenlendi,gecmis FROM mesaj"
                 + " WHERE sohbet=? AND kanal=? ORDER BY ts DESC LIMIT ? OFFSET ?";
         String[] args = new String[]{sohbet, kanal == null ? "" : kanal,
                 String.valueOf(limit), String.valueOf(offset)};
@@ -474,6 +553,19 @@ public final class Depo extends SQLiteOpenHelper {
                 m.put("gonderen", c.getString(10));
                 m.put("kanal", c.getString(11));
                 m.put("ek", c.getString(12));
+                m.put("duzenlendi", c.getLong(13));
+                String gecmisDuz = kasaOku(c.getString(14));
+                List<Object> gecmis = new ArrayList<>();
+                if (gecmisDuz != null && !gecmisDuz.trim().isEmpty()) {
+                    try {
+                        Object o = Json.ayristir(gecmisDuz);
+                        if (o instanceof List) {
+                            for (Object x : (List<?>) o) gecmis.add(x);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                m.put("gecmis", gecmis);
                 l.add(m);
             }
         }
@@ -562,6 +654,55 @@ public final class Depo extends SQLiteOpenHelper {
             getWritableDatabase().delete("arama_kayit", "1", null);
         } catch (Exception ignored) {
         }
+    }
+
+    // ---------------- gruba katılma istekleri ----------------
+    public void katilmaEkle(String gid, String uid, String nick, String kullanici, String pub,
+                            String onion, int port, String ad, String yon) {
+        ContentValues v = new ContentValues();
+        v.put("gid", gid);
+        v.put("uid", uid);
+        v.put("nick", nick == null ? uid : nick);
+        v.put("kullanici", kullanici == null ? "" : kullanici);
+        v.put("pub", pub == null ? "" : pub);
+        v.put("onion", onion == null ? "" : onion);
+        v.put("port", port);
+        v.put("ad", ad == null ? "" : ad);
+        v.put("yon", yon == null ? "gelen" : yon);
+        v.put("ts", System.currentTimeMillis());
+        getWritableDatabase().insertWithOnConflict("katilma", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public List<Map<String, Object>> katilmaListe(String gid, String yon) {
+        List<Map<String, Object>> l = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT uid,nick,kullanici,pub,onion,port,ad,ts FROM katilma WHERE gid=? AND yon=? ORDER BY ts ASC",
+                new String[]{gid, yon == null ? "gelen" : yon})) {
+            while (c.moveToNext()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("uid", c.getString(0));
+                m.put("nick", c.getString(1));
+                m.put("kullanici", c.getString(2));
+                m.put("pub", c.getString(3));
+                m.put("onion", c.getString(4));
+                m.put("port", c.getInt(5));
+                m.put("ad", c.getString(6));
+                m.put("ts", c.getLong(7));
+                l.add(m);
+            }
+        }
+        return l;
+    }
+
+    public Map<String, Object> katilmaOku(String gid, String uid) {
+        for (Map<String, Object> m : katilmaListe(gid, "gelen")) {
+            if (uid.equals(String.valueOf(m.get("uid")))) return m;
+        }
+        return null;
+    }
+
+    public void katilmaSil(String gid, String uid) {
+        getWritableDatabase().delete("katilma", "gid=? AND uid=?", new String[]{gid, uid});
     }
 
     // ---------------- ayar ----------------

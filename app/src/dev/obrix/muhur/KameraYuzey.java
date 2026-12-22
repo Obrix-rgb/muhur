@@ -45,6 +45,10 @@ public final class KameraYuzey {
     private static volatile boolean onKamera;
     private static volatile int pipGenislik, pipYukseklik;
     private static long sonPip;
+    private static HandlerThread pipIp;
+    private static Handler pipIsleyici;
+    private static final java.util.concurrent.atomic.AtomicBoolean pipMesgul =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private KameraYuzey() {
     }
@@ -187,6 +191,14 @@ public final class KameraYuzey {
                 }
             } catch (Throwable ignored) {
             }
+            // PiP kareleri AYRI iş parçacığında işlenir: JPEG sıkıştırma kameranın
+            // komut işleyicisini (isleyici) bloke edip akışı dondurmasın.
+            if (pipIp == null) {
+                pipIp = new HandlerThread("muhur-kam-pip");
+                pipIp.start();
+                pipIsleyici = new Handler(pipIp.getLooper());
+            }
+            final Handler pipH = pipIsleyici;
             final ImageReader pip = ImageReader.newInstance(pw, ph, ImageFormat.YUV_420_888, 2);
             pipGenislik = pw;
             pipYukseklik = ph;
@@ -200,16 +212,23 @@ public final class KameraYuzey {
                         if (im == null) return;
                         long simdi = System.currentTimeMillis();
                         if (simdi - sonPip < 380) return;
+                        // Önceki kare hâlâ işleniyorsa atla (birikme olmasın)
+                        if (!pipMesgul.compareAndSet(false, true)) return;
                         sonPip = simdi;
                         PipDinleyici d = pipDinleyici;
-                        if (d == null) return;
+                        if (d == null) {
+                            pipMesgul.set(false);
+                            return;
+                        }
                         byte[] nv = Yuv.nv21(im, pipGenislik, pipYukseklik);
                         YuvImage yuv = new YuvImage(nv, ImageFormat.NV21, pipGenislik, pipYukseklik, null);
                         ByteArrayOutputStream bo = new ByteArrayOutputStream(16384);
                         yuv.compressToJpeg(new Rect(0, 0, pipGenislik, pipYukseklik), 45, bo);
                         byte[] jpeg = bo.toByteArray();
+                        pipMesgul.set(false);
                         if (jpeg.length > 0) d.kare(jpeg, yon);
                     } catch (Throwable ignored) {
+                        pipMesgul.set(false);
                     } finally {
                         if (im != null) {
                             try {
@@ -219,7 +238,7 @@ public final class KameraYuzey {
                         }
                     }
                 }
-            }, isleyici);
+            }, pipH);
 
             final Surface pipYuzey = pip.getSurface();
             yonetici.openCamera(sec, new CameraDevice.StateCallback() {
@@ -363,6 +382,7 @@ public final class KameraYuzey {
         final HandlerThread t = ip;
         isleyici = null;
         ip = null;
+        pipMesgul.set(false);
         if (h != null) {
             h.post(new Runnable() {
                 @Override
@@ -374,5 +394,9 @@ public final class KameraYuzey {
             kapat();
         }
         if (t != null) t.quitSafely();
+        final HandlerThread ph = pipIp;
+        pipIp = null;
+        pipIsleyici = null;
+        if (ph != null) ph.quitSafely();
     }
 }

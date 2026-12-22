@@ -1,6 +1,7 @@
 package dev.obrix.muhur;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Outline;
@@ -13,6 +14,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.LinearLayout;
 import android.webkit.ConsoleMessage;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -36,7 +39,11 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
     private VideoGorunum kendiGorunum;
     private YerelSunucu sunucu;
     private Kopru kopru;
+    private LinearLayout gifCubugu;
+    private GifGirdi gifGirdi;
     private final Handler ana = new Handler(Looper.getMainLooper());
+    private static volatile boolean arkaPlanda = false;
+    private static volatile String gifSohbet, gifKanal;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -115,6 +122,61 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
 
         kok.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // ---- klavye GIF çubuğu (GIF seçimi için kısa süreli yerel giriş kutusu) ----
+        float yogGif = getResources().getDisplayMetrics().density;
+        gifCubugu = new LinearLayout(this);
+        gifCubugu.setOrientation(LinearLayout.HORIZONTAL);
+        gifCubugu.setBackgroundColor(0xFF1A1929);
+        gifCubugu.setPadding(Math.round(8 * yogGif), Math.round(8 * yogGif),
+                Math.round(8 * yogGif), Math.round(8 * yogGif));
+        gifCubugu.setVisibility(View.GONE);
+        gifGirdi = new GifGirdi(this);
+        gifGirdi.setHint("Klavyedeki GIF düğmesinden GIF seç…");
+        gifGirdi.setTextColor(0xFFECEBF5);
+        gifGirdi.setHintTextColor(0xFF9694B0);
+        gifGirdi.setTextSize(14);
+        gifGirdi.setSingleLine(true);
+        gifGirdi.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        gifGirdi.setIcerikDinleyici(new GifGirdi.IcerikDinleyici() {
+            @Override
+            public void icerik(final Uri uri, final String mime) {
+                gifCubugu.setVisibility(View.GONE);
+                klavyeKapat();
+                final Cekirdek cek = Cekirdek.al(MainActivity.this);
+                final String sohbet = gifSohbet;
+                final String kanal = gifKanal;
+                final Kopru kp = kopru;
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Map<String, Object> m = cek.dosyaGonder(sohbet, kanal, uri);
+                        if (kp != null && !Json.alBool(m, "ok", false)) {
+                            kp.olay("hata", Json.al(m, "hata", "GIF gönderilemedi"));
+                        }
+                    }
+                }).start();
+            }
+        });
+        gifCubugu.addView(gifGirdi, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.TextView gifKapat = new android.widget.TextView(this);
+        gifKapat.setText("Kapat");
+        gifKapat.setTextColor(0xFF9F9DB8);
+        gifKapat.setPadding(Math.round(10 * yogGif), Math.round(8 * yogGif),
+                Math.round(10 * yogGif), Math.round(8 * yogGif));
+        gifKapat.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                gifCubugu.setVisibility(View.GONE);
+                klavyeKapat();
+            }
+        });
+        gifCubugu.addView(gifKapat);
+        FrameLayout.LayoutParams gifLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM);
+        kok.addView(gifCubugu, gifLp);
+
         setContentView(kok);
         Goruntu.bagla(this, videoKatman, avcGorunum, videoGorunum, kendiGorunum);
 
@@ -127,6 +189,60 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
             web.loadData("<h3 style='color:#fff;font-family:sans-serif'>Arayüz yüklenemedi: "
                     + e.getMessage() + "</h3>", "text/html", "utf-8");
         }
+    }
+
+    private void klavyeKapat() {
+        try {
+            InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (im != null && gifGirdi != null) im.hideSoftInputFromWindow(gifGirdi.getWindowToken(), 0);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Arayüzden "GIF" düğmesi: GIF seçimi için klavyeyi bu çubukla açar. */
+    public static Map<String, Object> klavyeGifAc(String sohbet, String kanal) {
+        final MainActivity a = acik.get();
+        if (a == null) return Cekirdek.hata("Uygulama açık değil");
+        gifSohbet = sohbet;
+        gifKanal = kanal;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    a.gifCubugu.setVisibility(View.VISIBLE);
+                    a.gifGirdi.setText("");
+                    a.gifGirdi.requestFocus();
+                    InputMethodManager im = (InputMethodManager) a.getSystemService(INPUT_METHOD_SERVICE);
+                    if (im != null) im.showSoftInput(a.gifGirdi, InputMethodManager.SHOW_IMPLICIT);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        return Cekirdek.basarili("Klavye açıldı — klavyedeki GIF düğmesine bas, GIF seç");
+    }
+
+    /** Görüntülü aramada ekranın kendiliğinden kapanmasını engeller. */
+    public static void ekranAcikTut(final boolean acikTut) {
+        final MainActivity a = acik.get();
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (acikTut) a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    else a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    public static boolean arkaPlandaMi() {
+        return arkaPlanda;
+    }
+
+    public static boolean aramaSuruyorMu() {
+        return !"yok".equals(Arama.durumDegeri()) && !"bitti".equals(Arama.durumDegeri());
     }
 
     @Override
@@ -243,9 +359,10 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    Map<String, Object> m = cek.dosyaGonder(sohbet, kanal, uri);
-                    if (!Json.alBool(m, "ok", false) && kopru != null) {
-                        kopru.olay("hata", Json.al(m, "hata", "Dosya eklenemedi"));
+                    Map<String, Object> m = cek.dosyaSecildi(sohbet, kanal, uri);
+                    if (kopru != null) {
+                        if (Json.alBool(m, "ok", false)) kopru.olay("dosyaSecildi", m);
+                        else kopru.olay("hata", Json.al(m, "hata", "Dosya eklenemedi"));
                     }
                 }
             }).start();
@@ -297,19 +414,12 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
                 });
     }
 
-    // ---- 15 dakika arka planda kalınca kendini kapat ----
-    private static final long OTO_KAPAT_MS = 15L * 60 * 1000;
-    private final Runnable otoKapatGorevi = new Runnable() {
-        @Override
-        public void run() {
-            uygulamayiKapat();
-        }
-    };
-
+    // ---- arka planda (ayardaki süre) kalınca kendini kapat ----
     @Override
     protected void onStart() {
         super.onStart();
-        ana.removeCallbacks(otoKapatGorevi);
+        arkaPlanda = false;
+        OtoKapat.iptal(this);
     }
 
     @Override
@@ -317,35 +427,47 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
         super.onStop();
         // Ekran döndürme gibi geçici yeniden oluşturmada sayma
         if (!isChangingConfigurations()) {
-            ana.removeCallbacks(otoKapatGorevi);
-            ana.postDelayed(otoKapatGorevi, OTO_KAPAT_MS);
+            arkaPlanda = true;
+            if (aramaSuruyorMu()) {
+                // Arka planda arama sürüyor: 15 dk kapanması aramayı kesmesin
+                OtoKapat.iptal(this);
+            } else {
+                OtoKapat.planla(this);
+            }
         }
     }
 
-    /** 15 dakika boyunca uygulamaya dönülmediyse: aramayı bitir, Tor'u durdur, servisi kapat, çık. */
-    private void uygulamayiKapat() {
+    /** Süre doldu (AlarmManager): aramayı bitir, Tor'u durdur, servisi kapat, çık. */
+    public static void uygulamayiKapat(Context c) {
         try {
             Cekirdek cek = Cekirdek.varsa();
-            if (cek != null && Arama.var()) Arama.al(this, cek).bitir("Uygulama kapatıldı");
+            if (cek != null && Arama.var()) Arama.al(c, cek).bitir("Uygulama kapatıldı");
         } catch (Throwable ignored) {
         }
         try {
-            Tor.al(this).durdur();
+            AramaServisi.durdur(c);
         } catch (Throwable ignored) {
         }
         try {
-            DinleServisi.durdur(this);
+            Tor.al(c).durdur();
         } catch (Throwable ignored) {
         }
         try {
-            finishAndRemoveTask();
+            DinleServisi.durdur(c);
         } catch (Throwable ignored) {
+        }
+        MainActivity a = acik.get();
+        if (a != null) {
             try {
-                finish();
-            } catch (Throwable ignored2) {
+                a.finishAndRemoveTask();
+            } catch (Throwable ignored) {
+                try {
+                    a.finish();
+                } catch (Throwable ignored2) {
+                }
             }
         }
-        ana.postDelayed(new Runnable() {
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override
             public void run() {
                 try {

@@ -209,6 +209,9 @@ public final class YerelSunucu {
             return;
         }
         String dosyaMime = this.cekirdek.depo.dosyaMime(str);
+        if (dosyaMime == null || dosyaMime.isEmpty() || "application/octet-stream".equals(dosyaMime)) {
+            dosyaMime = tahminMime(medyaDosya);
+        }
         long length = medyaDosya.length();
         long min = j < 0 ? 0L : Math.min(j, length);
         long min2 = j2 < 0 ? length - 1 : Math.min(j2, length - 1);
@@ -298,6 +301,20 @@ public final class YerelSunucu {
         }
         if (lowerCase.endsWith(".jpg") || lowerCase.endsWith(".jpeg")) {
             return "image/jpeg";
+        }
+        return "application/octet-stream";
+    }
+
+    /** Dosya başlığından MIME (gönderilmeden önceki bekleyen dosya önizlemesi için). */
+    private static String tahminMime(File f) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            byte[] b = new byte[12];
+            int n = in.read(b);
+            if (n >= 4 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return "image/gif";
+            if (n >= 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "image/png";
+            if (n >= 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8) return "image/jpeg";
+            if (n >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[8] == 'W' && b[9] == 'E') return "image/webp";
+        } catch (Throwable ignored) {
         }
         return "application/octet-stream";
     }

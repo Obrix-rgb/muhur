@@ -136,6 +136,7 @@ document.documentElement = yeniDugum('html');
 const sandbox = {
   window: null,
   document,
+  location: { pathname: '/jeton/' },
   console,
   setTimeout,
   clearTimeout,
@@ -166,7 +167,8 @@ const SUNUCU = {
     kullanici: '67187685154', nick: 'gölge', uid: 'ABCDE-FGHIJ', hesapNo: '67187685154',
     davet: 'MHR1-TEST', boyut: 0, surum: '1.2.0',
     ag: { esler: [], port: 47111 },
-    tor: { hazir: true, onion: 'abcdefgh.onion', calisiyor: true }
+    tor: { hazir: true, onion: 'abcdefgh.onion', calisiyor: true },
+    otoKapat: '15'
   }),
   sohbetler: () => ({
     ok: true, liste: [
@@ -216,6 +218,15 @@ const SUNUCU = {
   grupSustur: () => ({ ok: true, mesaj: 'Susturuldu: 15 dk mesaj yazamaz' }),
   grupSusturKaldir: () => ({ ok: true, mesaj: 'Susturma kaldırıldı' }),
   kanalIzinAyarla: () => ({ ok: true, mesaj: 'Kanal izinleri kaydedildi' }),
+  grupKatilIstekleri: () => ({ ok: true, benKurucu: true, liste: [
+    { uid: 'ABCDE-FGHIJ', nick: 'Kartal', kullanici: '12345678901', ts: Date.now() }
+  ] }),
+  grupKatilOnayla: () => ({ ok: true, mesaj: 'Onaylandı: Kartal' }),
+  grupKatilReddet: () => ({ ok: true, mesaj: 'İstek reddedildi: Kartal' }),
+  gonderBekleyen: () => ({ ok: true, id: 'm9' }),
+  dosyaBekleyenIptal: () => ({ ok: true }),
+  mesajDuzenle: () => ({ ok: true, id: 'm1' }),
+  klavyeGif: () => ({ ok: true }),
 };
 function saglam() { return { ok: true, oto: false }; }
 const cagrilanlar = [];
@@ -283,6 +294,45 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(getir('#sohbet-durum').textContent.indexOf('Kale') >= 0, 'sohbet durumu: sunucu adı + E2E');
   ok(getir('#btn-arama').classList.contains('gizli') === true, 'grup sohbetinde arama düğmesi gizli');
   ok(cagrilanlar.indexOf('kanallar') >= 0, 'kanallar köprüsü çağrıldı');
+
+  // ---- mesaj balonu: tarih+saat, tek çift tik (gönderildi/ulaştı/okundu) ----
+  sandbox.__olay({ olay: 'mesaj', veri: { id: 'm1', sohbet: 'g_1', kanal: 'g_1_duyuru', yon: 'giden',
+    tur: 'metin', govde: 'deneme', ts: Date.now(), durum: 'gonderildi', gonderen: 'ZZZZZ-YYYYY' } });
+  await bekle(30);
+  const balonHtml = getir('#mesaj-alani').innerHTML;
+  ok(balonHtml.indexOf('data-mesaj="m1"') >= 0, 'mesaj balonu data-mesaj ile çizildi');
+  ok(/\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}/.test(balonHtml), 'balonda tarih + saat yazıyor');
+  ok(balonHtml.indexOf('title="gönderildi">✓<') >= 0 && balonHtml.indexOf('✓✓') < 0,
+    'gönderildi: tek tik (hemen iki tik olmuyor)');
+  sandbox.__olay({ olay: 'mesajDurum', veri: { id: 'm1', durum: 'teslim' } });
+  await bekle(20);
+  ok(getir('#mesaj-alani').innerHTML.indexOf('title="karşı taraf ulaştı">✓✓<') >= 0,
+    'ulaştı: çift gri tik');
+  sandbox.__olay({ olay: 'mesajDurum', veri: { id: 'm1', durum: 'okundu' } });
+  await bekle(20);
+  ok(getir('#mesaj-alani').innerHTML.indexOf('class="tik okundu"') >= 0, 'okundu: mavi çift tik');
+
+  // ---- dosya seçilince hemen gönderilmiyor: önizleme + yazı + gönder ----
+  sandbox.__olay({ olay: 'dosyaSecildi', veri: { ok: true, id: 'd1', ad: 'foto.png', boy: 1234,
+    mime: 'image/png', tur: 'resim', sohbet: 'g_1', kanal: 'g_1_duyuru' } });
+  await bekle(30);
+  ok(getir('#ek-bekleyen').innerHTML.indexOf('foto.png') >= 0, 'bekleyen dosya önizlemesi gösterildi');
+  ok(getir('#ek-bekleyen').classList.contains('gizli') === false, 'önizleme çubuğu açık');
+  getir('#metin').value = 'açıklama yazısı';
+  const onceP = cagrilanlar.length;
+  getir('#btn-gonder').click();
+  await bekle(40);
+  ok(cagrilanlar.slice(onceP).indexOf('gonderBekleyen') >= 0, 'gönder → gonderBekleyen çağrıldı');
+  ok(cagriArg.gonderBekleyen.c === 'açıklama yazısı', 'yazılan metin dosyayla birlikte gitti');
+  ok(getir('#ek-bekleyen').classList.contains('gizli') === true, 'gönderince önizleme kapandı');
+
+  // ---- GIF düğmesi ----
+  ok(getir('#btn-gif') !== null, 'GIF düğmesi var');
+  const onceGif = cagrilanlar.length;
+  getir('#btn-gif').click();
+  await bekle(30);
+  ok(cagrilanlar.slice(onceGif).indexOf('klavyeGif') >= 0, 'GIF → klavyeGif çağrıldı');
+
   ok(sandbox.__geri && sandbox.__geri() === true, 'geri tuşu sohbetten ana ekrana');
 
   // ayarlar
@@ -299,6 +349,15 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
     'ayarlar: çözünürlük seçenekleri (1080/720/480)');
   ok(getir('#video-fps') !== null && getir('#gorunum-ayarlar').innerHTML.indexOf('data-vfps="60"') >= 0,
     'ayarlar: kare hızı seçenekleri (60/30)');
+  ok(getir('#gorunum-ayarlar').innerHTML.indexOf('Otomatik kapanma') >= 0 &&
+    getir('#gorunum-ayarlar').innerHTML.indexOf('data-oto="30"') >= 0,
+    'ayarlar: otomatik kapanma süresi seçenekleri var');
+  const onceOto = cagrilanlar.length;
+  getir('#oto-satir').setAttribute('data-oto', '30');
+  getir('#oto-satir').click();
+  await bekle(40);
+  ok(cagrilanlar.slice(onceOto).indexOf('ayarYaz') >= 0 && cagriArg.ayarYaz.a === 'oto_kapat_dk',
+    'otomatik kapanma süresi ayarYaz ile kaydedildi');
   const onceA = cagrilanlar.length;
   getir('#video-coz').setAttribute('data-vcoz', '1080');
   getir('#video-coz').click();
@@ -336,6 +395,19 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(getir('#panel').innerHTML.indexOf('data-at=') >= 0, 'üyeler panelinde At düğmesi (kurucu)');
   ok(getir('#panel').innerHTML.indexOf('data-profil=') >= 0, 'üye satırında profil bağlantısı var');
   ok(getir('#panel').innerHTML.indexOf('data-sustur=') >= 0, 'üyeler panelinde 🔇 sustur düğmesi var');
+
+  // ---- gruba katılmak isteyenler (yönetici onayı) ----
+  getir('#yan-katil-istek').click();
+  await bekle(60);
+  ok(getir('#panel').innerHTML.indexOf('Gruba katılmak isteyenler') >= 0, 'katılma istekleri paneli açıldı');
+  ok(getir('#panel').innerHTML.indexOf('data-kabul=') >= 0, 'istekte Onayla düğmesi var');
+  const onceOnay = cagrilanlar.length;
+  const kabulD = secimler('#panel [data-kabul]')[0];
+  kabulD.click();
+  await bekle(60);
+  ok(cagrilanlar.slice(onceOnay).indexOf('grupKatilOnayla') >= 0, 'Onayla → grupKatilOnayla çağrıldı');
+  getir('#p-kapat').click();
+  await bekle(20);
 
   // ---- kullanıcı profili ----
   getir('#p-uye-ABCDE-FGHIJ').click();
@@ -419,6 +491,16 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(document.documentElement.classList.contains('video-arama') === true,
     'görüntülü arama bağlandı → video-arama sınıfı');
   ok(getir('#arama-katman').classList.contains('gizli') === false, 'görüntülü aramada düğmeler açık');
+  ok(getir('#btn-kucult') !== null, 'arama ekranında Küçült düğmesi var');
+  getir('#btn-kucult').click();
+  await bekle(20);
+  ok(getir('#arama-katman').classList.contains('gizli') === true, 'küçültünce arama ekranı gizlendi');
+  ok(getir('#arama-cubugu').classList.contains('gizli') === false, 'üstte arama çubuğu görünür');
+  ok(document.documentElement.classList.contains('video-arama') === false,
+    'küçültünce sayfa saydamlığı kalktı (uygulamada dolaşılabilir)');
+  getir('#btn-bar-don').click();
+  await bekle(20);
+  ok(getir('#arama-katman').classList.contains('gizli') === false, 'Aramaya dön: ekran geri geldi');
   sandbox.__olay({ olay: 'arama', veri: { durum: 'bitti', mesaj: 'Kapandı' } });
   await bekle(30);
   ok(document.documentElement.classList.contains('video-arama') === false,

@@ -263,6 +263,20 @@ public final class Kopru {
                 return cek.guncellemeIndir(s1);
             case "guncellemeKur":
                 return cek.guncellemeKur();
+            case "gonderBekleyen":
+                return cek.bekleyenDosyaGonder(s1, s2, s3);
+            case "dosyaBekleyenIptal":
+                return cek.bekleyenDosyaIptal();
+            case "mesajDuzenle":
+                return cek.mesajDuzenle(s1, s2, s3);
+            case "klavyeGif":
+                return MainActivity.klavyeGifAc(s1, s2);
+            case "grupKatilIstekleri":
+                return cek.grupKatilIstekleri(s1);
+            case "grupKatilOnayla":
+                return cek.grupKatilOnayla(s1, s2, true);
+            case "grupKatilReddet":
+                return cek.grupKatilOnayla(s1, s2, false);
             case "playProtectAyarlari":
                 return Guncelleme.playProtectAyarlari(cek.ctx);
             case "guncellemeAc":

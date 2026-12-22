@@ -46,6 +46,12 @@ public final class Arama {
         return ORNEK != null;
     }
 
+    /** Aktif arama durumu: yok | giden | gelen | bagli (MainActivity/OtoKapat için). */
+    public static String durumDegeri() {
+        Arama a = ORNEK;
+        return a == null ? "yok" : a.durum;
+    }
+
     private static final int HIZ = 16000;
     private static final int ORNEK_SAYISI = 320; // 20 ms
 
@@ -255,6 +261,7 @@ public final class Arama {
                 baslangic = System.currentTimeMillis();
                 olay("bagli", medya != null && medya.bagli() ? null : "Bağlantı kuruluyor…");
                 Bildirim.aramaIptal(ctx);
+                aramaBagliBasladi();
                 sesiBasla();
                 dogrudanBekci();
                 break;
@@ -315,9 +322,24 @@ public final class Arama {
         durum = "bagli";
         baslangic = System.currentTimeMillis();
         olay("bagli", "Doğrudan bağlantı kuruluyor…");
+        aramaBagliBasladi();
         sesiBasla();
         dogrudanBekci();
         return Cekirdek.basarili("");
+    }
+
+    /** Arama bağlandı: arka planda da kamerayı/mikrofonu ayakta tutan servis + ekran kilidi. */
+    private void aramaBagliBasladi() {
+        try {
+            AramaServisi.baslat(ctx);
+        } catch (Throwable ignored) {
+        }
+        if (video) {
+            try {
+                MainActivity.ekranAcikTut(true);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     /**
@@ -594,14 +616,38 @@ public final class Arama {
             long bas = System.currentTimeMillis();
             boolean jpegGecti = false;
             boolean uyariVerildi = false;
+            long sonAU = gidenAU;
+            long sonAUZaman = System.currentTimeMillis();
             try {
                 while (calisiyor && "bagli".equals(durum)) {
                     Thread.sleep(500);
                     if (!video || !kameraAcik) {
                         bas = System.currentTimeMillis();
+                        sonAU = gidenAU;
+                        sonAUZaman = System.currentTimeMillis();
                         continue;
                     }
                     long gecen = System.currentTimeMillis() - bas;
+                    if (gidenAU != sonAU) {
+                        sonAU = gidenAU;
+                        sonAUZaman = System.currentTimeMillis();
+                    } else if (!jpegGecti && avcGonderici != null
+                            && System.currentTimeMillis() - sonAUZaman > 5000) {
+                        // Kamera/ kodlayıcı akışı durdu (ör. sistem kamerayı geri aldı):
+                        // temiz kapat ve yeniden başlat — görüntü donuk kalmasın.
+                        sonAUZaman = System.currentTimeMillis();
+                        olay(durum, "Görüntü durdu — kendiliğinden yeniden başlatılıyor…");
+                        try { avcGonderici.durdur(); } catch (Throwable ignored) {}
+                        avcGonderici = null;
+                        try { KameraYuzey.durdur(); } catch (Throwable ignored) {}
+                        try { Thread.sleep(400); } catch (InterruptedException e) { return; }
+                        if (!calisiyor || !"bagli".equals(durum) || !video || !kameraAcik) return;
+                        if (!avcKameraBasla()) {
+                            jpegGecti = true;
+                            jpegKameraBasla();
+                        }
+                        continue;
+                    }
                     if (avcGonderici != null && gidenAU == 0 && gecen > 3500) {
                         // H.264 kare üretmedi → temiz kapat, JPEG yoluna geç
                         String hata = KameraYuzey.sonHata();
@@ -928,6 +974,14 @@ public final class Arama {
         }
         Bildirim.aramaIptal(ctx);
         AramaSesi.dur(ctx);
+        try {
+            AramaServisi.durdur(ctx);
+        } catch (Throwable ignored) {
+        }
+        try {
+            MainActivity.ekranAcikTut(false);
+        } catch (Throwable ignored) {
+        }
         if (vardi) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("durum", "bitti");
@@ -943,5 +997,10 @@ public final class Arama {
         kameraAcik = true;
         hoparlorAcik = true;
         cekirdekAdaylari = new ArrayList<>();
+        // Uygulama arka plandaysa ve arama yüzünden sayaç durdurulduysa yeniden başlat
+        try {
+            if (MainActivity.arkaPlandaMi()) OtoKapat.planla(ctx);
+        } catch (Throwable ignored) {
+        }
     }
 }

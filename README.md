@@ -38,6 +38,20 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **Kullanıcı profili**: üyeye/kişiye dokununca takma ad, 11 haneli hesap numarası, çevrimiçi
   durumu ve ortak gruplar; oradan mesaj gönderme, sesli/görüntülü arama ve (yönetici isen)
   susturma/atma/banlama.
+- **Mesaj düzenleme (15 dk)**: kendi metin mesajını 15 dakika içinde düzenleyebilirsin; eski hâller
+  "düzenlendi" etiketine dokununca tarih/saatleriyle görülür. Değişiklik karşı tarafa `msg_duzenle`
+  sinyaliyle gider.
+- **Medya gönderimi (WhatsApp usulü)**: fotoğraf/video/dosya seçilince hemen gitmez; önizleme
+  çubuğunda bekler, istediğin yazıyı ekleyip (ya da boş) gönderirsin. Yazı da iletilir.
+- **GIF**: yazı çubuğundaki **GIF** düğmesi klavyedeki (Gboard) GIF/çıkartma seçicisini açar;
+  seçilen GIF görsel olarak gönderilir.
+- **Okundu/ulaştı**: ✓ gönderildi · ✓✓ ulaştı · mavi ✓✓ okundu; her mesajın altında tarih + saat.
+- **Arama küçültme**: görüntülü/sesli aramada "▾ Küçült" ile uygulamada dolaşılabilir; üstteki
+  çubuktan geri dönülür. Arama ön plan servisiyle (camera+microphone) arka planda sürer.
+- **Otomatik kapanma**: Ayarlar → Otomatik kapanma (5/15/30/60 dk / Kapalı). AlarmManager ile
+  çalışır (ekran kapalıyken de işler); arka planda arama sürerken kapatmaz.
+- **Gruba katılma onayı**: QR/kod ile katılmak isteyen kişi doğrudan giremez; yöneticiye düşen
+  istek "Gruba katılmak isteyenler" bölümünden onaylanır ya da reddedilir.
 - **Grup daveti (QR / kod)**: grup ayarlarından üretilen `MHRG1…` kodu ya da QR okutulunca
   onay beklemeden doğrudan gruba katılınır (kanallar, üyeler ve bağlantı adresleri kodun içinde).
 - **Görüntülü arama ekranı**: karşı taraf tam ekran, kendi kameran sağ üstte küçük pencerede;

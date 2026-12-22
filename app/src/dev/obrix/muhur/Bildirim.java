@@ -70,6 +70,18 @@ public final class Bildirim {
         }
     }
 
+    public static Notification aramaServisBildirimi(Context context) {
+        Intent intent = new Intent(context, (Class<?>) MainActivity.class);
+        intent.setFlags(335544320);
+        return new Notification.Builder(context, K_ARAMA)
+                .setContentTitle("Mühür — arama sürüyor")
+                .setContentText("Uçtan uca şifreli arama · dokununca arama ekranı açılır")
+                .setSmallIcon(R.drawable.ikon_kucuk)
+                .setOngoing(true)
+                .setContentIntent(PendingIntent.getActivity(context, 3, intent, 201326592))
+                .build();
+    }
+
     public static Notification servisBildirimi(Context context) {
         return new Notification.Builder(context, K_MESAJ).setContentTitle("Mühür").setContentText("Çalışıyor — mesajlar uçtan uca şifreli, sunucu yok").setSmallIcon(R.drawable.ikon_kucuk).setOngoing(true).setContentIntent(PendingIntent.getActivity(context, 2, new Intent(context, (Class<?>) MainActivity.class), 201326592)).build();
     }

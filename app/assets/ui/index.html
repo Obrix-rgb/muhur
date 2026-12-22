@@ -123,8 +123,14 @@
     <div id="kanal-seridi" class="kanal-seridi gizli"></div>
     <div id="mesaj-alani" class="mesajlar"></div>
     <div id="yaziyor" class="yaziyor gizli"></div>
+    <div id="duzenleme-cubugu" class="duzenleme-cubugu gizli">
+      <span>✏️ Mesaj düzenleniyor</span>
+      <button class="mini" id="btn-duzenle-iptal">İptal</button>
+    </div>
+    <div id="ek-bekleyen" class="ek-bekleyen gizli"></div>
     <footer class="giris-cubugu">
       <button class="ikon-btn buyuk" id="btn-ekle" title="Dosya ekle">＋</button>
+      <button class="ikon-btn" id="btn-gif" title="Klavyeden GIF gönder">GIF</button>
       <textarea id="metin" rows="1" placeholder="Mesaj yaz…" maxlength="4000"></textarea>
       <button class="gonder" id="btn-gonder" title="Gönder">➤</button>
     </footer>
@@ -147,7 +153,14 @@
         <button class="yuvarlak kirmizi buyuk" id="btn-reddet">✕<span>Reddet</span></button>
         <button class="yuvarlak yesil buyuk" id="btn-yanitla">✓<span>Yanıtla</span></button>
       </div>
+      <button class="mini gizli" id="btn-kucult" style="margin-top:14px">▾ Küçült (uygulamada dolaş)</button>
     </div>
+  </div>
+
+  <div id="arama-cubugu" class="arama-cubugu gizli">
+    <span id="arama-cubugu-metin">Arama sürüyor</span>
+    <button class="mini" id="btn-bar-don">Aramaya dön</button>
+    <button class="mini tehlike" id="btn-bar-kapat">Kapat</button>
   </div>
 
   <!-- ============ KATMAN / PANEL ============ -->

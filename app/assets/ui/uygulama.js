@@ -41,7 +41,8 @@
     arama: { durum: 'yok' }, mikrofonKapali: false, kameraAcik: true, hoparlor: true,
     video: { cozunurluk: '720', fps: '30' },
     sonYazma: 0,
-    yuzdeler: {}
+    yuzdeler: {},
+    otoKapat: '15', bekleyenDosya: null, duzenleId: null, aramaKucuk: false
   };
 
   // ------------------------------------------------------------------ yardımcı
@@ -53,6 +54,11 @@
   function saat(ts) {
     var d = new Date(Number(ts) || Date.now());
     return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+  function tarihSaat(ts) {
+    var d = new Date(Number(ts) || Date.now());
+    return ('0' + d.getDate()).slice(-2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' +
+      d.getFullYear() + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
   }
   function tarihEtiketi(ts) {
     var d = new Date(Number(ts) || Date.now());
@@ -254,7 +260,7 @@
   function grubaKatilVeAc(kod) {
     cagir('grubaKatil', { a: kod }).then(function (r) {
       if (!r.ok) return toast(r.hata || 'Gruba katılınamadı');
-      toast(r.mesaj || 'Gruba katıldın');
+      toast(r.mesaj || 'Katılma isteği gönderildi');
       yukleAna().then(function () { if (r.id) sohbetAc(r.id, ''); });
     });
   }
@@ -459,6 +465,7 @@
       S.tor = g.tor || {};
       if (g.surum) S.surum = g.surum;
       if (g.video) S.video = { cozunurluk: String(g.video.cozunurluk || '720'), fps: String(g.video.fps || '30') };
+      if (typeof g.otoKapat !== 'undefined' && g.otoKapat !== null) S.otoKapat = String(g.otoKapat);
       if (typeof S.oto === 'undefined') S.oto = true;
       S.tor.adres = (g.tor && g.tor.onion)
         ? (g.tor.onion + ':' + ((g.ag && g.ag.port) || 47111)) : '';
@@ -672,6 +679,7 @@
       grupUyeSayisi(s) + '</button>';
     h += '<button class="yan-kanal" id="yan-uye-ekle"><span class="kanal-isaret">＋</span>Üye ekle</button>';
     h += '<button class="yan-kanal" id="yan-kanal-izinler"><span class="kanal-isaret">🔒</span>Kanal izinleri</button>';
+    h += '<button class="yan-kanal" id="yan-katil-istek"><span class="kanal-isaret">🙋</span>Gruba katılmak isteyenler</button>';
     h += '<div class="yan-alt"><button class="yan-dgm2" id="yan-sunucu-davet">🔗 Davet kodum</button>' +
       '<button class="yan-dgm2" id="yan-sunucu-qr">▦ Davet QR\'ım</button></div>';
     ic.innerHTML = h;
@@ -691,6 +699,8 @@
     if (ue) ue.addEventListener('click', function () { uyePaneli(id); });
     var ki = document.getElementById('yan-kanal-izinler');
     if (ki) ki.addEventListener('click', function () { kanalIzinPaneli(id); });
+    var kk = document.getElementById('yan-katil-istek');
+    if (kk) kk.addEventListener('click', function () { grupKatilPaneli(id); });
     var sd = document.getElementById('yan-sunucu-davet');
     if (sd) sd.addEventListener('click', function () { grupDavetPaneli(id); });
     var sq = document.getElementById('yan-sunucu-qr');
@@ -986,6 +996,17 @@
           '" data-vfps="' + v + '">' + v + ' fps</button>';
       }).join('') + '</div></div>';
 
+    h += '<div class="kutu"><h4>Otomatik kapanma</h4>' +
+      '<div class="bilgi">Uygulamadan çıkınca (arka planda) bu süre sonunda uygulama kendini kapatır. ' +
+      'Arka planda bir arama sürüyorsa kapanmaz; arama bitince süre yeniden başlar.</div>' +
+      '<div class="dikey-satir"><span>Süre</span><span class="deger">' +
+      (S.otoKapat === '0' || S.otoKapat === 0 ? 'Kapalı' : kacis(S.otoKapat) + ' dakika') + '</span></div>' +
+      '<div class="dugme-satir" id="oto-satir">' +
+      [['5', '5 dk'], ['15', '15 dk'], ['30', '30 dk'], ['60', '60 dk'], ['0', 'Kapalı']].map(function (x) {
+        return '<button class="mini' + (String(S.otoKapat) === x[0] ? ' vurgulu' : '') +
+          '" data-oto="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '</div></div>';
+
     h += '<div class="kutu"><h4>Bağlantı</h4>' +
       '<div class="bilgi">Sunucu yok. Her cihaz kendi <b>.onion</b> adresini kendisi barındırır; ' +
       'mesajlar Tor ağı üzerinden eşten eşe, uçtan uca şifreli gider. Arada veriyi saklayan bir sunucu yoktur.</div>' +
@@ -1061,6 +1082,13 @@
       if (!b) return;
       S.video.cozunurluk = String(b);
       cagir('ayarYaz', { a: 'video_cozunurluk', b: String(b) }).then(function () { ayarlariCiz(); });
+    });
+    var oto = document.getElementById('oto-satir');
+    if (oto) oto.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.getAttribute ? ev.target.getAttribute('data-oto') : null;
+      if (b === null || b === undefined) return;
+      S.otoKapat = String(b);
+      cagir('ayarYaz', { a: 'oto_kapat_dk', b: String(b) }).then(function () { ayarlariCiz(); });
     });
     var vf = document.getElementById('video-fps');
     if (vf) vf.addEventListener('click', function (ev) {
@@ -1541,8 +1569,15 @@
   }
 
   function sohbetAc(id, kanal) {
+    var hedefKanal = kanal || '';
+    if ((S.bekleyenDosya && (S.sohbet !== id || S.kanal !== hedefKanal)) || S.duzenleId) {
+      if (S.bekleyenDosya) cagir('dosyaBekleyenIptal');
+      S.bekleyenDosya = null;
+      bekleyenDosyaCiz();
+      duzenlemeBitir();
+    }
     S.sohbet = id;
-    S.kanal = kanal || '';
+    S.kanal = hedefKanal;
     S.mesajlar = [];
     var s = S.sohbetler.filter(function (x) { return x.id === id; })[0];
     if (!s) s = { id: id, tip: (String(id).substring(0, 2) === 'g_') ? 'grup' : 'birey', ad: '' };
@@ -1642,6 +1677,16 @@
         profilPaneli(el.getAttribute('data-gonderen'), gid);
       });
     });
+    $$('#mesaj-alani [data-gecmis]').forEach(function (el) {
+      el.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        mesajGecmisiPaneli(el.getAttribute('data-gecmis'));
+      });
+    });
+    $$('#mesaj-alani [data-mesaj]').forEach(function (el) {
+      var mid = el.getAttribute('data-mesaj');
+      uzunBas(el, function () { mesajMenu(mid); });
+    });
     $$('#mesaj-alani img[data-buyuk]').forEach(function (i) {
       i.addEventListener('click', function () {
         panel('<div style="text-align:center"><img src="' + i.getAttribute('src') +
@@ -1680,15 +1725,21 @@
     }
     var tik = '';
     if (giden) {
-      if (m.durum === 'okundu') tik = '<span class="tik okundu">✓✓</span>';
-      else if (m.durum === 'teslim' || m.durum === 'gonderildi') tik = '<span class="tik">✓✓</span>';
+      // WhatsApp mantığı: ✓ gönderildi · ✓✓ ulaştı · ✓✓ (mavi) okundu
+      if (m.durum === 'okundu') tik = '<span class="tik okundu" title="okundu">✓✓</span>';
+      else if (m.durum === 'teslim') tik = '<span class="tik" title="karşı taraf ulaştı">✓✓</span>';
+      else if (m.durum === 'gonderildi') tik = '<span class="tik" title="gönderildi">✓</span>';
       else if (m.durum === 'gonderiliyor') {
         var y = S.yuzdeler[m.dosya];
         tik = '<span class="tik">' + (y != null ? y + '%' : '…') + '</span>';
       } else tik = '<span class="tik">◌</span>';
     }
-    return '<div class="balon ' + (giden ? 'giden' : 'gelen') + '">' + ic +
-      '<div class="meta">' + saat(m.ts) + tik + '</div></div>';
+    var duz = '';
+    if (m.duzenlendi) {
+      duz = '<span class="duzenlendi" data-gecmis="' + kacis(m.id) + '">düzenlendi</span>';
+    }
+    return '<div class="balon ' + (giden ? 'giden' : 'gelen') + '" data-mesaj="' + kacis(m.id) + '">' + ic +
+      '<div class="meta">' + tarihSaat(m.ts) + duz + tik + '</div></div>';
   }
 
   function altaKaydir(hemen) {
@@ -1721,7 +1772,41 @@
 
   function gonder() {
     var metin = metinKutu.value.trim();
-    if (!metin || !S.sohbet) return;
+    if (!S.sohbet) return;
+    if (S.duzenleId) {
+      if (!metin) return toast('Yeni metni yaz');
+      var did = S.duzenleId;
+      duzenlemeBitir();
+      cagir('mesajDuzenle', { a: S.sohbet, b: did, c: metin }).then(function (r) {
+        if (!r.ok) toast(r.hata || 'Düzenlenemedi');
+      });
+      return;
+    }
+    if (S.bekleyenDosya) {
+      var b = S.bekleyenDosya;
+      S.bekleyenDosya = null;
+      bekleyenDosyaCiz();
+      var gd = {
+        id: 'tmp' + Date.now(), yon: 'giden', tur: b.tur, govde: metin, dosya: b.id,
+        ad: b.ad, boy: b.boy, ts: Date.now(), durum: 'gonderiliyor', gonderen: S.uid
+      };
+      S.mesajlar.push(gd);
+      metinKutu.value = '';
+      metinBoyutla();
+      cizMesajlar();
+      altaKaydir();
+      cagir('gonderBekleyen', { a: S.sohbet, b: S.kanal, c: metin }).then(function (r) {
+        if (!r.ok) {
+          toast(r.hata || 'Gönderilemedi');
+          S.mesajlar = S.mesajlar.filter(function (x) { return x.id !== gd.id; });
+          cizMesajlar();
+          return;
+        }
+        gd.id = r.id;
+      });
+      return;
+    }
+    if (!metin) return;
     metinKutu.value = '';
     metinBoyutla();
     var gecici = {
@@ -1745,10 +1830,114 @@
     });
   }
 
+  // ---- bekleyen dosya (WhatsApp usulü: seç, yazı ekle, sonra gönder) ----
+  function bekleyenDosyaCiz() {
+    var el = document.getElementById('ek-bekleyen');
+    if (!el) return;
+    var b = S.bekleyenDosya;
+    if (!b) {
+      el.classList.add('gizli');
+      el.innerHTML = '';
+      return;
+    }
+    var sim = '';
+    if (b.tur === 'resim') sim = '<img src="' + medyaUrl(b.id) + '" alt="">';
+    else sim = '<span class="ek-sim">' + (b.tur === 'video' ? '🎬' : b.tur === 'ses' ? '🎵' : '📎') + '</span>';
+    el.innerHTML = sim + '<div class="ek-orta"><div class="ek-ad">' + kacis(b.ad || 'dosya') +
+      '</div><div class="ek-alt">' + boyutYazi(b.boy) + ' · istersen yazı ekle, sonra gönder</div></div>' +
+      '<button class="mini" id="ek-kaldir">✕</button>';
+    el.classList.remove('gizli');
+    var k = document.getElementById('ek-kaldir');
+    if (k) k.addEventListener('click', function () {
+      cagir('dosyaBekleyenIptal');
+      S.bekleyenDosya = null;
+      bekleyenDosyaCiz();
+    });
+  }
+
+  // ---- mesaj düzenleme (15 dk) ----
+  function duzenlemeBaslat(m) {
+    S.duzenleId = m.id;
+    metinKutu.value = m.govde || '';
+    var cub = document.getElementById('duzenleme-cubugu');
+    if (cub) cub.classList.remove('gizli');
+    try { metinKutu.focus(); } catch (e) {}
+    metinBoyutla();
+  }
+  function duzenlemeBitir() {
+    S.duzenleId = null;
+    var cub = document.getElementById('duzenleme-cubugu');
+    if (cub) cub.classList.add('gizli');
+    metinKutu.value = '';
+    metinBoyutla();
+  }
+  function mesajBul(id) {
+    for (var i = 0; i < S.mesajlar.length; i++) if (S.mesajlar[i].id === id) return S.mesajlar[i];
+    return null;
+  }
+  function mesajMenu(id) {
+    var m = mesajBul(id);
+    if (!m) return;
+    var h = '<h3>Mesaj</h3>' +
+      '<div class="ipucu">' + kacis(m.govde || (m.ad || 'dosya')) + '</div>';
+    if (m.yon === 'giden' && (m.tur || 'metin') === 'metin') {
+      var gecen = Date.now() - Number(m.ts || 0);
+      if (gecen < 15 * 60 * 1000) {
+        h += '<div class="satir" id="p-m-duzenle"><div class="satir-orta"><div class="satir-ad">✏️ Düzenle</div>' +
+          '<div class="satir-alt">' + Math.max(1, Math.ceil((15 * 60 * 1000 - gecen) / 60000)) + ' dk içinde düzenleyebilirsin</div></div></div>';
+      }
+      if (m.gecmis && m.gecmis.length) {
+        h += '<div class="satir" id="p-m-gecmis"><div class="satir-orta"><div class="satir-ad">🕘 Düzenleme geçmişi</div>' +
+          '<div class="satir-alt">' + m.gecmis.length + ' önceki hâl</div></div></div>';
+      }
+    }
+    h += '<div class="satir" id="p-m-kopyala"><div class="satir-orta"><div class="satir-ad">Kopyala</div></div></div>';
+    h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
+    panel(h);
+    var dz = document.getElementById('p-m-duzenle');
+    if (dz) dz.addEventListener('click', function () { panelKapat(); duzenlemeBaslat(m); });
+    var gc = document.getElementById('p-m-gecmis');
+    if (gc) gc.addEventListener('click', function () { mesajGecmisiPaneli(id); });
+    document.getElementById('p-m-kopyala').addEventListener('click', function () { kopyala(m.govde || ''); });
+    document.getElementById('p-kapat').addEventListener('click', panelKapat);
+  }
+  function mesajGecmisiPaneli(id) {
+    var m = mesajBul(id);
+    if (!m) return;
+    var g = m.gecmis || [];
+    var h = '<h3>Düzenleme geçmişi</h3>';
+    if (!g.length) h += '<div class="ipucu">Bu mesaj düzenlenmemiş.</div>';
+    for (var i = 0; i < g.length; i++) {
+      h += '<div class="satir"><div class="satir-orta"><div class="satir-ad">' + kacis(g[i].g || '') +
+        '</div><div class="satir-alt">' + tarihSaat(g[i].s) + ' · düzenlendi</div></div></div>';
+    }
+    h += '<div class="satir"><div class="satir-orta"><div class="satir-ad">' + kacis(m.govde || '') +
+      '</div><div class="satir-alt">' + tarihSaat(m.duzenlendi || m.ts) + ' · şimdiki hâli</div></div></div>';
+    h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
+    panel(h);
+    document.getElementById('p-kapat').addEventListener('click', panelKapat);
+  }
+
   $('#btn-ekle').addEventListener('click', function () {
     cagir('dosyaSec', { a: S.sohbet, b: S.kanal }).then(function (r) {
       if (r && !r.ok) toast(r.hata || 'Açılamadı');
     });
+  });
+
+  var gifBtn = document.getElementById('btn-gif');
+  if (gifBtn) gifBtn.addEventListener('click', function () {
+    if (!S.sohbet) return;
+    cagir('klavyeGif', { a: S.sohbet, b: S.kanal }).then(function (r) {
+      if (r && !r.ok) toast(r.hata || 'Klavye açılamadı');
+    });
+  });
+  var dzIptal = document.getElementById('btn-duzenle-iptal');
+  if (dzIptal) dzIptal.addEventListener('click', function () { duzenlemeBitir(); });
+  var ekKaldir = document.getElementById('ek-kaldir');
+  if (ekKaldir) ekKaldir.addEventListener('click', function () {
+    cagir('dosyaBekleyenIptal');
+    S.bekleyenDosya = null;
+    bekleyenDosyaCiz();
   });
 
   $('#btn-geri').addEventListener('click', function () {
@@ -1952,6 +2141,55 @@
       }).join(', ');
     }
     return 'herkes';
+  }
+
+  // ---- gruba katılmak isteyenler (yönetici onayı / reddi) ----
+  function grupKatilPaneli(gid) {
+    cagir('grupKatilIstekleri', { a: gid }).then(function (r) {
+      if (!r.ok) return toast(r.hata || 'İstekler alınamadı');
+      if (!r.benKurucu) {
+        panel('<h3>Gruba katılmak isteyenler</h3><div class="ipucu">Katılma isteklerini yalnız grubu ' +
+          'kuran (yönetici) onaylayabilir ya da reddedebilir.</div>' +
+          '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>');
+        document.getElementById('p-kapat').addEventListener('click', panelKapat);
+        return;
+      }
+      var liste = r.liste || [];
+      var h = '<h3>Gruba katılmak isteyenler (' + liste.length + ')</h3>';
+      if (!liste.length) h += '<div class="ipucu">Şu an bekleyen istek yok. Birisi QR ya da davet koduna ' +
+        'başvurunca burada görünür; sen onaylayınca gruba katılır.</div>';
+      liste.forEach(function (k) {
+        h += '<div class="satir">' +
+          '<div class="avatar kucuk" style="background:' + renk(k.uid) + '">' +
+          kacis(bas(k.nick || k.uid)) + '</div>' +
+          '<div class="satir-orta"><div class="satir-ad">' + kacis(k.nick || k.uid) + '</div>' +
+          '<div class="satir-alt">' + kacis(k.kullanici || k.uid) + ' · ' + tarihSaat(k.ts) + '</div></div>' +
+          '<span class="uye-dgm">' +
+          '<button class="mini vurgulu" data-kabul="' + kacis(k.uid) + '">Onayla</button>' +
+          '<button class="mini tehlike" data-reddet="' + kacis(k.uid) + '">Reddet</button></span></div>';
+      });
+      h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
+      panel(h);
+      $$('#panel [data-kabul]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-kabul');
+          cagir('grupKatilOnayla', { a: gid, b: uid }).then(function (x) {
+            toast(x.ok ? (x.mesaj || 'Onaylandı') : (x.hata || 'Onaylanamadı'));
+            if (x.ok) grupKatilPaneli(gid);
+          });
+        });
+      });
+      $$('#panel [data-reddet]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var uid = el.getAttribute('data-reddet');
+          cagir('grupKatilReddet', { a: gid, b: uid }).then(function (x) {
+            toast(x.ok ? (x.mesaj || 'Reddedildi') : (x.hata || 'Reddedilemedi'));
+            if (x.ok) grupKatilPaneli(gid);
+          });
+        });
+      });
+      document.getElementById('p-kapat').addEventListener('click', panelKapat);
+    });
   }
 
   function kanalIzinPaneli(gid) {
@@ -2256,20 +2494,40 @@
   function aramaCiz(a) {
     S.arama = a || { durum: 'yok' };
     var kat = $('#arama-katman');
+    var cubuk0 = document.getElementById('arama-cubugu');
     if (!a || a.durum === 'yok' || a.durum === 'bitti') {
       kat.classList.add('gizli');
       kat.classList.remove('gelen');
       kat.classList.remove('giden');
       document.documentElement.classList.remove('video-arama');
+      if (cubuk0) cubuk0.classList.add('gizli');
+      S.aramaKucuk = false;
       if (a && a.durum === 'bitti' && a.mesaj) toast(a.mesaj);
       return;
     }
+    if (a.durum === 'gelen' || a.durum === 'giden') S.aramaKucuk = false;
     kat.classList.remove('gizli');
     kat.classList.toggle('gelen', a.durum === 'gelen');
     kat.classList.toggle('giden', a.durum === 'giden');
     // Görüntülü arama bağlandı: HTML zemini saydam olur, alttaki yerel video katmanı görünür
     // (uzak taraf büyük ekran, kendi kameramız sağ üstte küçük pencere).
     document.documentElement.classList.toggle('video-arama', a.durum === 'bagli' && !!a.video);
+    // Küçültülmüş arama: ekran gizlenir, üstte ince bir çubuk kalır (uygulamada dolaşılabilir)
+    var kucultF = document.getElementById('btn-kucult');
+    if (kucultF) kucultF.classList.toggle('gizli', a.durum !== 'bagli');
+    if (a.durum === 'bagli' && S.aramaKucuk) {
+      kat.classList.add('gizli');
+      document.documentElement.classList.remove('video-arama');
+      if (cubuk0) {
+        var bs = Number(a.sure) || 0;
+        var m0 = document.getElementById('arama-cubugu-metin');
+        if (m0) m0.textContent = '📞 ' + (a.nick || a.uid || '') + ' · ' +
+          ('0' + Math.floor(bs / 60)).slice(-2) + ':' + ('0' + (bs % 60)).slice(-2);
+        cubuk0.classList.remove('gizli');
+      }
+      return;
+    }
+    if (cubuk0) cubuk0.classList.add('gizli');
     var ad = a.nick || a.uid || '';
     $('#arama-avatar').textContent = bas(ad);
     $('#arama-avatar').style.background = renk(a.uid || ad);
@@ -2329,8 +2587,24 @@
     });
   }
 
+  var kucultBtn = document.getElementById('btn-kucult');
+  if (kucultBtn) kucultBtn.addEventListener('click', function () {
+    if (!S.arama || S.arama.durum !== 'bagli') return;
+    S.aramaKucuk = true;
+    aramaCiz(S.arama);
+    toast('Arama küçültüldü — üstteki çubuktan geri dönebilirsin');
+  });
+  var barDon = document.getElementById('btn-bar-don');
+  if (barDon) barDon.addEventListener('click', function () {
+    S.aramaKucuk = false;
+    if (S.arama) aramaCiz(S.arama);
+  });
+  var barKapat = document.getElementById('btn-bar-kapat');
+  if (barKapat) barKapat.addEventListener('click', function () {
+    cagir('aramaBitir').then(function () { S.aramaKucuk = false; aramaCiz({ durum: 'yok' }); });
+  });
   $('#btn-kapat').addEventListener('click', function () {
-    cagir('aramaBitir').then(function () { aramaCiz({ durum: 'yok' }); });
+    cagir('aramaBitir').then(function () { S.aramaKucuk = false; aramaCiz({ durum: 'yok' }); });
   });
   $('#btn-reddet').addEventListener('click', function () {
     if (S.arama && S.arama.durum === 'gelen') {
@@ -2379,7 +2653,17 @@
         var varMi = false;
         for (var i = 0; i < S.mesajlar.length; i++) if (S.mesajlar[i].id === v.id) varMi = true;
         if (!varMi) {
-          S.mesajlar.push(v);
+          // Aynı mesajın geçici (tmp…) kopyası varsa onunla değiştir (çift görünmesin)
+          var tmpIdx = -1;
+          for (var k = 0; k < S.mesajlar.length; k++) {
+            var e = S.mesajlar[k];
+            if (String(e.id).indexOf('tmp') !== 0) continue;
+            if (v.dosya && e.dosya === v.dosya) { tmpIdx = k; break; }
+            if ((v.tur || 'metin') === 'metin' && !v.dosya && (e.tur || 'metin') === 'metin' &&
+                e.govde === v.govde && Math.abs(Number(e.ts) - Number(v.ts)) < 60000) { tmpIdx = k; break; }
+          }
+          if (tmpIdx >= 0) S.mesajlar[tmpIdx] = v;
+          else S.mesajlar.push(v);
           cizMesajlar();
           altaKaydir();
         }
@@ -2388,6 +2672,22 @@
       if (v && v.yon === 'gelen' && v.sohbet === S.sohbet) {
         cagir('okundu', { a: S.sohbet, b: S.kanal });
       }
+    } else if (o === 'dosyaSecildi') {
+      if (v && v.id) {
+        S.bekleyenDosya = v;
+        bekleyenDosyaCiz();
+        toast('Dosya hazır — istersen yazı ekle, sonra gönder');
+      }
+    } else if (o === 'mesajDuzenle') {
+      mesajlariYukle(false);
+    } else if (o === 'grupKatildi') {
+      if (v && v.gid) {
+        toast('Gruba katıldın');
+        yukleAna().then(function () { sohbetAc(v.gid, ''); });
+      }
+    } else if (o === 'grupKatilIstek') {
+      toast((v && v.nick ? v.nick : 'Bir kişi') + ' gruba katılmak istiyor');
+      yukleAna();
     } else if (o === 'mesajDurum') {
       for (var j = 0; j < S.mesajlar.length; j++) {
         if (S.mesajlar[j].id === v.id) { S.mesajlar[j].durum = v.durum; cizMesajlar(); }
@@ -2504,6 +2804,11 @@
     if (ayarlarAcikMi()) { ayarlariKapat(); return true; }
     if (!$('#katman').classList.contains('gizli')) { panelKapat(); return true; }
     if (!$('#arama-katman').classList.contains('gizli')) {
+      if (S.arama && S.arama.durum === 'bagli') {
+        S.aramaKucuk = true;
+        aramaCiz(S.arama);
+        return true;
+      }
       cagir('aramaBitir'); aramaCiz({ durum: 'yok' }); return true;
     }
     if (!$('#ekran-sohbet').classList.contains('gizli')) {
@@ -2567,7 +2872,14 @@
         var d = ('0' + Math.floor(S.arama.sure / 60)).slice(-2) + ':' +
           ('0' + (S.arama.sure % 60)).slice(-2);
         if (S.arama.mesaj) d += ' · ' + S.arama.mesaj;
-        $('#arama-durum').textContent = d;
+        var durEl = document.getElementById('arama-durum');
+        if (durEl) durEl.textContent = d;
+        if (S.aramaKucuk) {
+          var bm = document.getElementById('arama-cubugu-metin');
+          if (bm) bm.textContent = '📞 ' + (S.arama.nick || S.arama.uid || '') + ' · ' +
+            ('0' + Math.floor(S.arama.sure / 60)).slice(-2) + ':' +
+            ('0' + (S.arama.sure % 60)).slice(-2);
+        }
       }
     }, 4000);
   }

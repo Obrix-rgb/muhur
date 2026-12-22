@@ -481,3 +481,23 @@ html.video-arama .arama-dugmeler { margin-top: 22px; }
 .yasli-secim .mini { flex: 1 1 30%; }
 .uye-secim { max-height: 220px; overflow-y: auto; margin-bottom: 10px; }
 .kanal-kilit { font-size: 11px; opacity: .75; }
+
+/* 1.8.0: mesaj düzenleme, bekleyen dosya, küçültülmüş arama, GIF */
+.balon .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.duzenlendi { font-size: 10.5px; color: var(--solgun); font-style: italic; cursor: pointer; }
+.duzenleme-cubugu { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 12px; background: rgba(124, 107, 247, .16); color: #D9D7EE; font-size: 12.5px; }
+.ek-bekleyen { display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  background: #17162A; border-top: 1px solid rgba(255,255,255,.06); }
+.ek-bekleyen img { width: 54px; height: 54px; object-fit: cover; border-radius: 8px; }
+.ek-sim { width: 54px; height: 54px; display: flex; align-items: center; justify-content: center;
+  font-size: 24px; border-radius: 8px; background: #262238; }
+.ek-orta { flex: 1; min-width: 0; }
+.ek-ad { font-weight: 650; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ek-alt { font-size: 11.5px; color: var(--solgun); margin-top: 2px; }
+.arama-cubugu { position: fixed; left: 0; right: 0; top: 0; z-index: 900; display: flex;
+  align-items: center; gap: 8px; padding: 8px 12px; background: #1A1929;
+  border-bottom: 1px solid rgba(255,255,255,.08); color: #ECEBF5; font-size: 13px; }
+.arama-cubugu span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#btn-gif { font-size: 11px; font-weight: 800; letter-spacing: .4px; padding: 6px 6px; }
+.tik.okundu { color: #7C6BF7; }
