@@ -1,0 +1,32 @@
+Bu uygulama, Tor Anonimlik Ağı yazılımını (tor) gömülü olarak içerir.
+lib/arm64-v8a/libtor.so ve lib/armeabi-v7a/libtor.so dosyaları
+Tor Project'in BSD 3-Clause lisanslı tor yazılımıdır (Guardian Project'in
+Android derlemesi).
+
+Copyright (c) 2001-2004, Roger Dingledine
+Copyright (c) 2004-2006, Roger Dingledine, Nick Mathewson
+Copyright (c) 2007-2024, The Tor Project, Inc.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+  * Neither the names of the copyright owners nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE.
+
+Tor, bir anonimlik ağıdır; trafiği gönüllü aktarıcılardan geçirir.
+Bu uygulama Tor'u yalnız taşıma katmanı olarak kullanır; mesajlar ayrıca
+uçtan uca (ECDH + AES-256-GCM) şifrelenir, yani Tor düğümleri içeriği
+göremez.
