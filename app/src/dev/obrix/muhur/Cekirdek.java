@@ -1980,7 +1980,7 @@ public final class Cekirdek implements Ag.Dinleyici {
                 depo.kisiKaydet(uid, kul, isim, pubB64, null, 0, 0, "gelen");
                 depo.istekEkle(uid, "kisi", uid, isim, kul, pubB64, "");
                 olay("istek", isim);
-                Bildirim.goster(ctx, "Mesaj isteği", isim + " seninle mesajlaşmak istiyor");
+                if (!uygulamadaMi()) Bildirim.goster(ctx, "Mesaj isteği", isim + " seninle mesajlaşmak istiyor");
                 yenile();
                 break;
             }
@@ -2018,7 +2018,7 @@ public final class Cekirdek implements Ag.Dinleyici {
                 depo.istekEkle(gid, "grup", uid, nick == null ? uid : nick, Json.al(m, "kullanici", ""),
                         pubB64, Json.yaz(veri));
                 olay("istek", nick + " seni " + ad + " grubuna davet etti");
-                Bildirim.goster(ctx, "Grup daveti", (nick == null ? "" : nick) + ": " + ad);
+                if (!uygulamadaMi()) Bildirim.goster(ctx, "Grup daveti", (nick == null ? "" : nick) + ": " + ad);
                 yenile();
                 break;
             }
@@ -2901,11 +2901,21 @@ public final class Cekirdek implements Ag.Dinleyici {
         olay("okunduHepsi", Json.nesne("sohbet", sohbet));
     }
 
+    /** Uygulama ekranda açık mı? Açıkken mesaj bildirimi göstermeyiz (sohbet zaten önünde). */
+    private static boolean uygulamadaMi() {
+        try {
+            return MainActivity.onPlandaMi();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /**
      * Gelen mesaj bildirimi: içerik GÖSTERİLMEZ — "Kartal: 3 yeni mesaj" denir.
      * Sayı, o gönderenden okunmamış kaç mesaj olduğunu verir (grup’ta grup adı da yazılır).
      */
     private void gelenBildir(String sohbet, String gonderen, String nick) {
+        if (uygulamadaMi()) return;
         try {
             int n = depo.okunmamisGonderen(sohbet, gonderen);
             if (n <= 0) n = 1;

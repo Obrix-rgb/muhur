@@ -350,6 +350,11 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
         return arkaPlanda;
     }
 
+    /** Uygulama ŞU AN ekranda açık mı? (açıkken mesaj bildirimi gösterilmez) */
+    public static boolean onPlandaMi() {
+        return !arkaPlanda && acikMt() != null;
+    }
+
     /** Ekranda canlı bir MainActivity var mı? (yoksa null) — saatlik uyanma bunu kullanır. */
     public static MainActivity acikMt() {
         MainActivity a = acik.get();

@@ -29,6 +29,9 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
   aday adreslerini iletir.
 - **Arama geçmişi**: gelen/giden, sesli/görüntülü, süre ve sonuç kaydı (Ayarlar değil —
   Mesajlar yan sütunu → 🕘 Arama geçmişi).
+- **Bildirimler**: uygulama **ekranda açıkken mesaj bildirimi / mesaj isteği / grup daveti bildirimi
+  gösterilmez** (sohbet zaten önünde); arka plandayken veya kapalıyken gelir. İçerik yazılmaz:
+  "Kartal · 3 yeni mesaj".
 - **Grup yönetimi**: grubu kuran üye, üyeleri atabilir ya da yasaklayabilir (yasaklı üye
   QR/kodla geri giremez). Ayrıca bir üyeyi **15 dakikalık geçici susturmaya** alabilir
   (süre boyunca mesaj/dosya yazamaz; üyelere sinyalle dağıtılır, kurucu süreyi erken kaldırabilir).
