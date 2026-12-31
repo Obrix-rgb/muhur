@@ -210,6 +210,8 @@ public final class Kopru {
                 return cek.dalEkle(s1, s2, s3);
             case "kanalSil":
                 return cek.kanalSil(s1);
+            case "grupSil":
+                return cek.grupSil(s1);
             case "kanallar": {
                 Map<String, Object> m = Cekirdek.basarili("");
                 m.put("liste", cek.gorunurKanallar(s1));

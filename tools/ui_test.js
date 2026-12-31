@@ -238,6 +238,8 @@ const SUNUCU = {
     { id: 'g_1_duyuru', ad: 'duyuru', ust: '', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false },
     { id: 'g_1_duyuru_dal', ad: 'dal-test', ust: 'g_1_duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false }
   ], kurucu: true }),
+  kanalSil: () => ({ ok: true, mesaj: 'Kanal ve içeriği silindi' }),
+  grupSil: () => ({ ok: true, mesaj: 'Grup ve tüm verileri silindi: Kale' }),
   dalEkle: () => ({ ok: true, mesaj: 'Dal oluşturuldu: taslak', id: 'g_1_duyuru_taslak' }),
   aramaDurum: () => ({ ok: true, arama: {} }),
   okundu: () => ({ ok: true }),
@@ -383,6 +385,45 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
       .filter((d) => d.getAttribute('data-kanal') === 'g_1_duyuru')[0];
     if (duyuruGeri) { duyuruGeri.click(); await bekle(80); }
   }
+
+  // ---- kanal / dal silme (yönetici): içerik herkesin cihazından silinir ----
+  getir('#btn-sohbet-menu').click();
+  await bekle(40);
+  ok(getir('#panel').innerHTML.indexOf('p-kanal-sil') >= 0,
+    'yönetici: sohbet menüsünde "kanalı sil" düğmesi var');
+  ok(getir('#panel').innerHTML.indexOf('p-grup-sil-all') >= 0,
+    'yönetici: "grubu herkes için sil" düğmesi var');
+  const onceKS = cagrilanlar.length;
+  getir('#p-kanal-sil').click();
+  await bekle(40);
+  ok(getir('#panel').innerHTML.indexOf('Kanalı sil') >= 0, 'kanal silme onay paneli açıldı');
+  ok(getir('#panel').innerHTML.indexOf('herkesin cihazından') >= 0, 'onay metni: herkesin cihazından silinir');
+  getir('#p-onay').click();
+  await bekle(80);
+  ok(cagrilanlar.slice(onceKS).indexOf('kanalSil') >= 0, 'onay → kanalSil çağrıldı');
+  ok(cagriArg.kanalSil.a === 'g_1_duyuru', 'kanalSil çağrısı: doğru kanal id');
+  // silme sonrası genel kanala düştü → duyuruya geri dön
+  const duyuruTekrar = secimler('#fx-yan-icerik [data-kanal]')
+    .filter((d) => d.getAttribute('data-kanal') === 'g_1_duyuru')[0];
+  if (duyuruTekrar) { duyuruTekrar.click(); await bekle(80); }
+  // grup herkes için sil
+  getir('#btn-sohbet-menu').click();
+  await bekle(40);
+  const onceGS = cagrilanlar.length;
+  getir('#p-grup-sil-all').click();
+  await bekle(40);
+  ok(getir('#panel').innerHTML.indexOf('HERKESİN cihazından') >= 0,
+    'grup silme onayı: herkesin cihazından uyarısı');
+  getir('#p-onay').click();
+  await bekle(80);
+  ok(cagrilanlar.slice(onceGS).indexOf('grupSil') >= 0, 'onay → grupSil çağrıldı');
+  ok(cagriArg.grupSil.a === 'g_1', 'grupSil çağrısı: doğru grup id');
+  // test akışı için sohbeti geri aç
+  secimler('#ray-sunucular [data-sunucu]')[0].click();
+  await bekle(60);
+  const duyuruTekrar2 = secimler('#fx-yan-icerik [data-kanal]')
+    .filter((d) => d.getAttribute('data-kanal') === 'g_1_duyuru')[0];
+  if (duyuruTekrar2) { duyuruTekrar2.click(); await bekle(80); }
 
   // ---- mesaj balonu: tarih+saat, tek çift tik (gönderildi/ulaştı/okundu) ----
   sandbox.__olay({ olay: 'mesaj', veri: { id: 'm1', sohbet: 'g_1', kanal: 'g_1_duyuru', yon: 'giden',
@@ -682,6 +723,7 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   await bekle(80);
   ok(getir('#panel').innerHTML.indexOf('Kanal izinleri') >= 0, 'kanal izinleri paneli açıldı');
   ok(getir('#panel').innerHTML.indexOf('Gören:') >= 0, 'kanal satırında gören/yazan özeti var');
+  ok(getir('#panel').innerHTML.indexOf('p-ksil-1') >= 0, 'kanal izinleri panelinde 🗑 sil düğmesi var');
   getir('#p-izin-1').click();
   await bekle(40);
   ok(getir('#panel').innerHTML.indexOf('Bu kanalı kimler görebilir?') >= 0, 'kanal izin düzenleyici açıldı');
@@ -714,6 +756,13 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(yanHtml.indexOf('yan-kanal-ekle') < 0, 'yönetici olmayan: "kanal ekle" düğmesi gizli');
   ok(yanHtml.indexOf('yan-kanal-izinler') < 0, 'yönetici olmayan: "kanal izinleri" düğmesi gizli');
   ok(yanHtml.indexOf('data-dal-ekle') < 0, 'yönetici olmayan: "dal ekle" düğmesi gizli');
+  getir('#btn-sohbet-menu').click();
+  await bekle(40);
+  const menuHtmlNA = getir('#panel').innerHTML;
+  ok(menuHtmlNA.indexOf('p-kanal-sil') < 0, 'yönetici olmayan: sohbet menüsünde "kanalı sil" yok');
+  ok(menuHtmlNA.indexOf('p-grup-sil-all') < 0, 'yönetici olmayan: "grubu herkes için sil" yok');
+  getir('#p-kapat').click();
+  await bekle(20);
   SUNUCU.mesajlar = eskiMesajlar;
 
   // ---- arama geçmişi ----

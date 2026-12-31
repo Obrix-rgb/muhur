@@ -85,9 +85,16 @@ sıfırlanır ve uyarı şeridi çıkar (birebir sohbette "güvenlik numarası d
   gönderenin/iddia edilen kurucunun açık anahtarıyla imza doğrulanır, ayrıca kayıtlı kurucu
   değiştirilemez. Böylece uygulama kodu değiştirilse bile başkası kurucunun özel anahtarı olmadan
   grup yöneticiliğini ele geçiremez.
-- Yönetici sinyalleri (`grup_kanal`, `grup_kanal_izin`, `grup_sustur`, `grup_at`, `grup_katil`,
-  `grup_katil_onay`) hem taşıma kimliği (`uid == sha256(pub)` el sıkışmada kanıtlı) hem de `fs`
-  imzasıyla kabul edilir.
+- Yönetici sinyalleri (`grup_kanal`, `grup_dal`, `grup_kanal_izin`, `grup_kanal_sil`, `grup_sil`,
+  `grup_sustur`, `grup_at`, `grup_katil`, `grup_katil_onay`) hem taşıma kimliği (`uid == sha256(pub)`
+  el sıkışmada kanıtlı) hem de `fs` imzasıyla kabul edilir.
+- **Kurucu kaydının imzası okurken de doğrulanır (2.7.0)**: `grup_kurucu_<gid>` kaydındaki imza
+  kurucunun kendi açık anahtarıyla tutmuyorsa o kayıt **yönetici hakkı vermez** (boş sayılır).
+  Açık anahtar elde yoksa (ör. yeni eklenen kişi) kayıt korunur — imzasız eski kayıtlar da geçerli.
+- **Kanal / dal silme herkesten**: `grup_kanal_sil` sinyaliyle karşı cihazlar da o kanalın (ve
+  dallarının) mesajlarını, medya dosyalarını ve kanal kaydını siler. **Grup silme**: `grup_sil`
+  sinyali alan cihaz grubu ve tüm verilerini siler (üye otomatik atılmış olur). İki sinyal de
+  yalnız imzalı kurucudan kabul edilir; yetkisiz cihazlar silme yayınlayamaz.
 - Yasak listesi (`grup_ban_<gid>`), susturma (`sustur_<gid>`), kanal izinleri
   (`kanal_izin_<gid>_<kanal>`) da aynı kasa anahtarıyla şifreli saklanır (2.3.1'den önce düz
   metindi; okuma eski kayıtları geriye uyumlu destekler).

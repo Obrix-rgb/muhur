@@ -1990,6 +1990,32 @@
     });
   }
 
+  /** Kanal / dal silme onayı: içerik herkesin cihazından silinir (yalnız yönetici). */
+  function kanalSilOnay(gid, kid, ad, dal) {
+    panelKapat();
+    onayPaneli(dal ? 'Dalı sil' : 'Kanalı sil',
+      '#' + (ad || '') + ' ve içindeki tüm mesajlar/medyalar herkesin cihazından silinecek. Geri alınamaz.',
+      'Sil', function () {
+        cagir('kanalSil', { a: kid }).then(function (r) {
+          toast(r.ok ? (r.mesaj || 'Silindi') : (r.hata || 'Silinemedi'));
+          delete S.kanalOnbellek[gid];
+          kanallariYukle(gid, function () {
+            if (S.sohbet === gid && (S.kanal || '') === kid) sohbetAc(gid, '');
+            if (gorunum === gid) cizYan();
+          });
+        });
+      });
+  }
+
+  /** Uzaktan silinen sohbet ekranda açıksa kapat. */
+  function sohbetYoksaKapat() {
+    if (!S.sohbet) return;
+    var varMi = S.sohbetler.some(function (x) { return x.id === S.sohbet; });
+    if (varMi) return;
+    S.sohbet = null; S.kanal = '';
+    if (!$('#ekran-sohbet').classList.contains('gizli')) ekranGoster('ana');
+  }
+
   function mesajlariYukle(alta) {
     if (!S.sohbet) return Promise.resolve();
     return cagir('mesajlar', { a: S.sohbet, b: S.kanal, limit: 120 }).then(function (r) {
@@ -2687,6 +2713,18 @@
       h += '<div class="dugme-satir"><button id="p-uye">👥 Üyeler (' +
         (String(s.uyeler || '').split(',').filter(Boolean).length + 1) + ')</button>' +
         '<button id="p-kanal">＋ Kanal</button></div>';
+      var klM = S.kanallar || S.kanalOnbellek[S.sohbet] || [];
+      var akM = klM.filter(function (x) { return ((x.ad === 'genel') ? '' : x.id) === (S.kanal || ''); })[0];
+      var yoneticiM = !(S.kanalYonetici && S.kanalYonetici[S.sohbet] === false);
+      if (yoneticiM && akM && akM.ad !== 'genel') {
+        h += '<div class="dugme-satir"><button class="tehlike" id="p-kanal-sil" ' +
+          'style="color:#FFB3AE;border-color:rgba(240,82,75,.4)">🗑 ' +
+          (akM.ust ? 'Bu dalı sil' : 'Bu kanalı sil') + '</button></div>';
+      }
+      if (yoneticiM) {
+        h += '<div class="dugme-satir"><button class="tehlike" id="p-grup-sil-all" ' +
+          'style="color:#FFB3AE;border-color:rgba(240,82,75,.4)">🗑 Grubu herkes için sil</button></div>';
+      }
     }
     h += '<div class="dugme-satir"><button class="tehlike" id="p-temizle" ' +
       'style="color:#FFB3AE;border-color:rgba(240,82,75,.4)">Sohbeti temizle</button>' +
@@ -2697,6 +2735,26 @@
     if (grup) {
       $('#p-kanal').addEventListener('click', function () { panelKapat(); kanalPaneli(); });
       $('#p-uye').addEventListener('click', uyePaneli);
+      var ks1 = document.getElementById('p-kanal-sil');
+      if (ks1) ks1.addEventListener('click', function () {
+        var klS = S.kanallar || S.kanalOnbellek[S.sohbet] || [];
+        var akS = klS.filter(function (x) { return ((x.ad === 'genel') ? '' : x.id) === (S.kanal || ''); })[0];
+        if (akS) kanalSilOnay(S.sohbet, akS.id, akS.ad, !!akS.ust);
+      });
+      var kgs = document.getElementById('p-grup-sil-all');
+      if (kgs) kgs.addEventListener('click', function () {
+        var gid = S.sohbet;
+        panelKapat();
+        onayPaneli('Grubu herkes için sil',
+          'Grup, tüm kanalları ve mesajları HERKESİN cihazından silinecek; üyeler gruptan atılacak. ' +
+          'Geri alınamaz.', 'Sil', function () {
+            cagir('grupSil', { a: gid }).then(function (r) {
+              toast(r.ok ? (r.mesaj || 'Grup silindi') : (r.hata || 'Silinemedi'));
+              if (S.sohbet === gid) { S.sohbet = null; S.kanal = ''; ekranGoster('ana'); }
+              yukleAna();
+            });
+          });
+      });
     }
     var sbp = document.getElementById('p-sb-profil');
     if (sbp) sbp.addEventListener('click', function () { panelKapat(); profilPaneli(S.sohbet); });
@@ -2947,6 +3005,7 @@
           '<div class="satir-orta"><div class="satir-ad">' + (k.ust ? '↳ ' : '# ') + kacis(k.ad) + '</div>' +
           '<div class="satir-alt">Gören: ' + kacis(izinYazi(k.g, k.gc)) + ' · Yazan: ' +
           kacis(izinYazi(k.y, k.yc)) + '</div></div>' +
+          (k.ad === 'genel' ? '' : '<button class="mini" id="p-ksil-' + i + '" title="Kanalı sil">🗑</button>') +
           '<button class="mini vurgulu">Düzenle</button></div>';
       });
       if (!kl.length) h += '<div class="ipucu">Görünen kanal yok.</div>';
@@ -2958,6 +3017,11 @@
         el.addEventListener('click', function () {
           var kid = (k.ad === 'genel') ? '' : k.id;
           kanalIzinDuzenle(gid, kid, k.ad, kl, uy);
+        });
+        var sb = document.getElementById('p-ksil-' + i);
+        if (sb) sb.addEventListener('click', function (ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          kanalSilOnay(gid, k.id, k.ad, !!k.ust);
         });
       });
       document.getElementById('p-kapat').addEventListener('click', panelKapat);
@@ -3394,10 +3458,20 @@
     } else if (o === 'kilit') {
       ekranGoster('giris');
     } else if (o === 'yenile') {
-      if (!$('#ekran-ana').classList.contains('gizli')) yukleAna();
+      if (!$('#ekran-ana').classList.contains('gizli')) yukleAna().then(function () { sohbetYoksaKapat(); });
       // Yan sütundaki kanal okunmamış rozetlerini de tazele
       if (gorunum && gorunum !== 'dm' && S.kanalOnbellek) {
-        kanallariYukle(gorunum, function () { if (gorunum !== 'dm') cizYan(); });
+        kanallariYukle(gorunum, function () {
+          if (gorunum === 'dm') return;
+          var kl = S.kanalOnbellek[gorunum] || [];
+          // Açık kanal yönetici tarafından silindiyse genel kanala dön
+          if (S.sohbet === gorunum && S.kanal &&
+              !kl.some(function (x) { return x.id === S.kanal; })) {
+            sohbetAc(gorunum, '');
+            return;
+          }
+          cizYan();
+        });
       }
     } else if (o === 'mesaj') {
       if (v && v.sohbet === S.sohbet && (v.kanal || '') === (S.kanal || '')) {

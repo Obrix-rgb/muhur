@@ -32,6 +32,11 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **Grup yönetimi**: grubu kuran üye, üyeleri atabilir ya da yasaklayabilir (yasaklı üye
   QR/kodla geri giremez). Ayrıca bir üyeyi **15 dakikalık geçici susturmaya** alabilir
   (süre boyunca mesaj/dosya yazamaz; üyelere sinyalle dağıtılır, kurucu süreyi erken kaldırabilir).
+- **Kanal / dal / grup silme (yönetici)**: sohbet menüsünden (🗑 Bu kanalı sil / Bu dalı sil /
+  Grubu herkes için sil) ya da Kanal izinleri panelindeki 🗑 düğmesiyle. Silinen kanalın/dalın
+  mesajları, medyaları ve kaydı **herkesin cihazından** silinir (`grup_kanal_sil` sinyali).
+  Yönetici grubu silerse (`grup_sil`) üyeler otomatik gruptan atılır, grup ve verileri herkesten
+  silinir. “Genel” kanal silinemez. İki sinyal de yalnız imzalı kurucudan kabul edilir.
 - **Kanal içi dallar (thread)**: bir kanalın içinde ayrı alt başlık açılır (`↳ dal ekle`).
   Dalı **yalnız grup yöneticisi** açar; dalın görünürlük/yazma izni kayıtlı değilse **üst kanaldan
   devralınır**. Dalın mesajları kendi akar, yan sütunda kanalın altında girintili görünür

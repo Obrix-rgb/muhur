@@ -551,6 +551,43 @@ public final class Depo extends SQLiteOpenHelper {
         getWritableDatabase().delete("kanal", "id=? OR ust=?", new String[]{id, id});
     }
 
+    /** Kanal(lar)ın medya kimlikleri (kanalDegerleri: mesaj tablosundaki kanal alanı). */
+    public List<String> kanalMedyaKimlikleri(String sohbet, List<String> kanalDegerleri) {
+        List<String> l = new ArrayList<>();
+        if (kanalDegerleri == null) return l;
+        for (String kb : kanalDegerleri) {
+            try (Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT DISTINCT dosya FROM mesaj WHERE sohbet=? AND kanal=? AND dosya<>''",
+                    new String[]{sohbet, kb})) {
+                while (c.moveToNext()) {
+                    String s = c.getString(0);
+                    if (s != null && !s.isEmpty() && !l.contains(s)) l.add(s);
+                }
+            }
+        }
+        return l;
+    }
+
+    /** Kanal(lar)ın tüm mesajlarını (tepki ve okunma kayıtlarıyla) siler; silinen satır sayısı. */
+    public int kanalMesajSil(String sohbet, List<String> kanalDegerleri) {
+        if (kanalDegerleri == null) return 0;
+        int n = 0;
+        SQLiteDatabase db = getWritableDatabase();
+        for (String kb : kanalDegerleri) {
+            List<String> idler = new ArrayList<>();
+            try (Cursor c = db.rawQuery("SELECT id FROM mesaj WHERE sohbet=? AND kanal=?",
+                    new String[]{sohbet, kb})) {
+                while (c.moveToNext()) idler.add(c.getString(0));
+            }
+            for (String id : idler) {
+                db.delete("tepki", "mesaj=?", new String[]{id});
+                db.delete("okunma", "mesaj=?", new String[]{id});
+            }
+            n += db.delete("mesaj", "sohbet=? AND kanal=?", new String[]{sohbet, kb});
+        }
+        return n;
+    }
+
     // ---------------- mesaj ----------------
     public void mesajYaz(Map<String, Object> m) {
         ContentValues v = new ContentValues();

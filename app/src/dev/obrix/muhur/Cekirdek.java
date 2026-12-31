@@ -834,9 +834,35 @@ public final class Cekirdek implements Ag.Dinleyici {
             String k = depo.yonetimOku("grup_kurucu_" + gid, "");
             if (k == null || k.isEmpty()) return "";
             int i = k.indexOf('|');
-            return i < 0 ? k : k.substring(0, i);
+            String uid = i < 0 ? k : k.substring(0, i);
+            String imza = i < 0 ? "" : k.substring(i + 1);
+            // Şifreli kayıttır; imza varsa kurucunun kendi açık anahtarıyla doğrulanır. Doğrulanamayan
+            // kayıt yönetici hakkı vermez (disk/uygulama kurcalamasına karşı). İmzasız eski kayıt geçerli.
+            if (!imza.isEmpty() && kurucuImzaDurum(gid, uid, imza) == 0) return "";
+            return uid;
         } catch (Throwable t) {
             return "";
+        }
+    }
+
+    /** 1 = geçerli, 0 = geçersiz (farklı anahtar / bozuk), -1 = doğrulanamadı (açık anahtar yok). */
+    private int kurucuImzaDurum(String gid, String uid, String imzaB64) {
+        try {
+            byte[] imza = Kripto.b64uc(imzaB64);
+            if (imza == null || imza.length == 0) return 0;
+            byte[] pub = null;
+            if (kimlik != null && uid.equals(kimlik.uid)) pub = kimlik.pub;
+            if (pub == null) {
+                Map<String, Object> k = depo.kisiOku(uid);
+                String pb = k == null ? "" : String.valueOf(k.get("pub"));
+                if (pb == null || pb.isEmpty()) return -1;
+                pub = Kripto.b64c(pb);
+            }
+            if (pub == null || pub.length < 60) return -1;
+            if (!Kripto.uid(pub).equals(uid)) return 0;
+            return Kripto.imzaDogrula(Kripto.ecGenel(pub), kurucuImzaVerisi(gid, uid), imza) ? 1 : 0;
+        } catch (Throwable t) {
+            return -1;
         }
     }
 
@@ -1636,7 +1662,37 @@ public final class Cekirdek implements Ag.Dinleyici {
         }
     }
 
-    /** Kanal silme (köprüden): yalnız grup yöneticisi. Kanal id'sinden grubu bulur. */
+    /** Bir kanalın kendisi + dalları (dal = ust alanı bu kanal olan kayıtlar). */
+    private List<String> kanalDallari(String gid, String kid) {
+        List<String> l = new ArrayList<>();
+        l.add(kid);
+        for (Map<String, Object> k : depo.kanallar(gid)) {
+            if (kid.equals(String.valueOf(k.get("ust")))) l.add(String.valueOf(k.get("id")));
+        }
+        return l;
+    }
+
+    /**
+     * Kanal(lar)ın bu cihazdaki tüm verilerini siler: mesajlar, medya dosyaları, izin kaydı ve
+     * kanal kayıtları. Herkesten silinme: çağıran sinyalle dağıtır (grup_kanal_sil / grup_sil).
+     */
+    private int kanalVerileriniSil(String gid, String kid) {
+        List<String> idler = kanalDallari(gid, kid);
+        List<String> degerler = new ArrayList<>();
+        for (String id : idler) degerler.add(mesajKanal(gid, id));
+        for (String kimlik : depo.kanalMedyaKimlikleri(gid, degerler)) {
+            File f = medyaDosya(kimlik);
+            if (f.exists()) f.delete();
+        }
+        int sayi = depo.kanalMesajSil(gid, degerler);
+        for (String id : idler) {
+            try { depo.yonetimYaz(kanalIzinYolu(gid, id), ""); } catch (Throwable ignored) {}
+        }
+        depo.kanalSil(kid);
+        return sayi;
+    }
+
+    /** Kanal / dal silme (köprüden): yalnız grup yöneticisi; içerik her cihazdan silinir. */
     public Map<String, Object> kanalSil(String kid) {
         if (!acik) return hata("Oturum kapalı");
         if (kid == null || kid.isEmpty()) return hata("Kanal belirtilmedi");
@@ -1650,9 +1706,56 @@ public final class Cekirdek implements Ag.Dinleyici {
         }
         if (gid.isEmpty()) return hata("Kanal bulunamadı");
         if (!kanalEkleyebilir(gid)) return hata("Yalnız grup yöneticisi kanal silebilir");
-        depo.kanalSil(kid);
+        if ("genel".equals(kanalKisaAd(gid, kid))) return hata("Genel kanal silinemez");
+        boolean dal = !kanalUstBul(gid, kid).isEmpty();
+        kanalVerileriniSil(gid, kid);
+        Map<String, Object> s = sohbetOku(gid);
+        if (s != null && ag != null) {
+            for (String uid : uyeListesi(String.valueOf(s.get("uyeler")))) {
+                if (uid.equals(kimlik.uid)) continue;
+                ag.gonder(uid, Json.nesne("t", "grup_kanal_sil", "gid", gid, "kid", kid,
+                        "fs", kurucuImzasi(gid)));
+            }
+        }
         yenile();
-        return basarili("Kanal silindi");
+        return basarili(dal ? "Dal ve içeriği silindi" : "Kanal ve içeriği silindi");
+    }
+
+    /** Grubu herkes için siler (yalnız grup yöneticisi): üyeler otomatik atılır, veriler gider. */
+    public Map<String, Object> grupSil(String gid) {
+        if (!acik) return hata("Oturum kapalı");
+        if (gid == null || gid.isEmpty()) return hata("Grup belirtilmedi");
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null) return hata("Grup bulunamadı");
+        if (!"grup".equals(String.valueOf(s.get("tip")))) return hata("Bu bir grup değil");
+        if (!grupSahibiMi(gid)) return hata("Yalnız grup yöneticisi grubu silebilir");
+        String ad = String.valueOf(s.get("ad"));
+        if (ag != null) {
+            for (String uid : uyeListesi(String.valueOf(s.get("uyeler")))) {
+                if (uid.equals(kimlik.uid)) continue;
+                ag.gonder(uid, Json.nesne("t", "grup_sil", "gid", gid, "fs", kurucuImzasi(gid)));
+            }
+        }
+        grupVerileriniSil(gid);
+        yenile();
+        return basarili("Grup ve tüm verileri silindi: " + ad);
+    }
+
+    /** Grup kaydı + mesajlar + medya + yönetim kayıtları (kurucu/ban/sustur/kanal izni) silinir. */
+    private void grupVerileriniSil(String gid) {
+        for (String kimlik : depo.medyaKimlikleri(gid)) {
+            File f = medyaDosya(kimlik);
+            if (f.exists()) f.delete();
+        }
+        for (Map<String, Object> k : depo.kanallar(gid)) {
+            try { depo.yonetimYaz(kanalIzinYolu(gid, String.valueOf(k.get("id"))), ""); } catch (Throwable ignored) {}
+        }
+        depo.sohbetTamSil(gid);
+        try {
+            depo.yonetimYaz("grup_kurucu_" + gid, "");
+            depo.yonetimYaz("grup_ban_" + gid, "");
+            depo.yonetimYaz("sustur_" + gid, "");
+        } catch (Throwable ignored) {}
     }
 
     /** Yerel kullanıcı bu grupta kanal açabilir mi? (yalnız grup yöneticisi = kurucu) */
@@ -1803,6 +1906,8 @@ public final class Cekirdek implements Ag.Dinleyici {
             case "grup_uyeler":
             case "grup_kanal":
             case "grup_kanal_izin":
+            case "grup_kanal_sil":
+            case "grup_sil":
             case "grup_sustur":
             case "grup_katil_istek":
             case "grup_katil_onay":
@@ -2036,8 +2141,31 @@ public final class Cekirdek implements Ag.Dinleyici {
                 yenile();
                 break;
             }
+            case "grup_kanal_sil": {
+                // Kanal / dal silindi: içerik bu cihazdan da silinir (yalnız imzalı kurucu bildirimi).
+                String gid = Json.al(m, "gid", "");
+                String kid = Json.al(m, "kid", "");
+                if (gid.isEmpty() || kid.isEmpty()) return;
+                if (sohbetOku(gid) == null) return;
+                String kurucu = yoneticiKurucu(gid, uid, m, pub);
+                if (kurucu.isEmpty() || !uid.equals(kurucu)) return;
+                kanalVerileriniSil(gid, kid);
+                olay("toast", "Bir kanal yönetici tarafından silindi");
+                yenile();
+                break;
+            }
+            case "grup_sil": {
+                // Yönetici grubu sildi: bu cihaz da gruptan atılır, grup ve verileri silinir.
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty() || sohbetOku(gid) == null) return;
+                String kurucu = yoneticiKurucu(gid, uid, m, pub);
+                if (kurucu.isEmpty() || !uid.equals(kurucu)) return;
+                grupVerileriniSil(gid);
+                olay("toast", "Grup yöneticisi grubu sildi");
+                yenile();
+                break;
+            }
             case "grup_kanal_izin": {
-                // Yalnız grubu kuranın izin değişikliği geçerlidir.
                 String gid = Json.al(m, "gid", "");
                 String kid = Json.al(m, "kid", "");
                 if (gid.isEmpty() || sohbetOku(gid) == null) return;
