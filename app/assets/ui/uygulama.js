@@ -679,14 +679,26 @@
       kanallar = [];
     }
     var acikKanal = (S.sohbet === id) ? S.kanal : null;
+    var dalEklenir = !(S.kanalYonetici && S.kanalYonetici[id] === false);
     var h = '<div class="yan-grup-baslik">Metin kanalları</div>';
-    kanallar.forEach(function (k) {
+    kanallar.filter(function (k) { return !k.ust; }).forEach(function (k) {
       var kid = (k.ad === 'genel') ? '' : k.id;
       var n = Number(k.okunmamis) || 0;
       h += '<button class="yan-kanal' + (acikKanal === kid ? ' aktif' : '') + '" data-kanal="' +
         kacis(kid) + '"><span class="kanal-isaret">#</span>' + kacis(k.ad) +
         (k.yazabilir === false ? ' <span class="kanal-kilit">🔒</span>' : '') +
         (n > 0 ? '<span class="kanal-sayi" title="okunmamış mesaj">' + n + '</span>' : '') + '</button>';
+      // Kanalın dalları (alt başlıklar) — kanalın hemen altında, girintili.
+      kanallar.filter(function (d) { return d.ust === k.id; }).forEach(function (d) {
+        var dn = Number(d.okunmamis) || 0;
+        h += '<button class="yan-kanal yan-dal' + (acikKanal === d.id ? ' aktif' : '') + '" data-kanal="' +
+          kacis(d.id) + '" title="' + kacis(k.ad) + ' › ' + kacis(d.ad) +
+          '"><span class="kanal-isaret">↳</span>' + kacis(d.ad) +
+          (d.yazabilir === false ? ' <span class="kanal-kilit">🔒</span>' : '') +
+          (dn > 0 ? '<span class="kanal-sayi" title="okunmamış mesaj">' + dn + '</span>' : '') + '</button>';
+      });
+      if (dalEklenir) h += '<button class="yan-kanal ekle yan-dal-ekle" data-dal-ekle="' + kacis(kid) +
+        '"><span class="kanal-isaret">↳＋</span>dal ekle</button>';
     });
     h += (S.kanalYonetici && S.kanalYonetici[id] === false ? '' :
       '<button class="yan-kanal ekle" id="yan-kanal-ekle"><span class="kanal-isaret">＋</span>kanal ekle</button>');
@@ -710,6 +722,12 @@
     });
     var ke = document.getElementById('yan-kanal-ekle');
     if (ke) ke.addEventListener('click', function () { kanalPaneli(id); });
+    $$('#fx-yan-icerik [data-dal-ekle]').forEach(function (el) {
+      el.addEventListener('click', function (e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        dalPaneli(id, el.getAttribute('data-dal-ekle') || '');
+      });
+    });
     var sl = document.getElementById('yan-sesli');
     if (sl) sl.addEventListener('click', function () { sesliOdaPaneli(id); });
     var uy = document.getElementById('yan-uyeler');
@@ -1807,7 +1825,14 @@
   function sohbetUstCiz(s) {
     var grup = s.tip === 'grup' || String(s.id).substring(0, 2) === 'g_';
     if (grup) {
-      $('#sohbet-ad').textContent = '# ' + kanalAdiBul(s.id, S.kanal);
+      var kl0 = S.kanallar || S.kanalOnbellek[s.id] || [];
+      var ak0 = kl0.filter(function (x) { return ((x.ad === 'genel') ? '' : x.id) === (S.kanal || ''); })[0];
+      var baslik = kanalAdiBul(s.id, S.kanal);
+      if (ak0 && ak0.ust) {
+        var ust0 = kl0.filter(function (x) { return x.id === ak0.ust; })[0];
+        baslik = (ust0 ? ust0.ad + ' › ' : '') + ak0.ad;
+      }
+      $('#sohbet-ad').textContent = '# ' + baslik;
       $('#sohbet-avatar').textContent = '#';
       $('#sohbet-avatar').style.background = 'linear-gradient(135deg,#3A3557,#262238)';
     } else {
@@ -1940,6 +1965,27 @@
           if (S.sohbet === gid && S.kanal === '') sohbetAc(gid, '');
           cizYan();
         });
+      });
+    });
+  }
+
+  function dalPaneli(gid, kid) {
+    panel('<h3>Dal ekle · #' + kacis(kanalAdiBul(gid, kid)) + '</h3>' +
+      '<div class="ipucu">Dal, kanalın içinde ayrı bir alt başlıktır (ör. “duyuru-taslagi”). ' +
+      'Yalnız grup yöneticisi dal açabilir; dalın izinleri üst kanaldan gelir.</div>' +
+      '<label>Dal adı</label><input id="p-dalad" placeholder="ör. duyuru-taslagi">' +
+      '<div class="dugme-satir"><button id="p-iptal">İptal</button>' +
+      '<button class="birincil" id="p-dal-ekle">Oluştur</button></div>');
+    $('#p-iptal').addEventListener('click', panelKapat);
+    $('#p-dal-ekle').addEventListener('click', function () {
+      var d = $('#p-dalad').value.trim();
+      if (!d) return toast('Ad gir');
+      cagir('dalEkle', { a: gid, b: kid, c: d }).then(function (r) {
+        if (!r.ok) return toast(r.hata || 'Eklenemedi');
+        panelKapat();
+        toast(r.mesaj || 'Dal oluşturuldu');
+        delete S.kanalOnbellek[gid];
+        kanallariYukle(gid, function () { cizYan(); });
       });
     });
   }
@@ -2898,7 +2944,7 @@
       kl.forEach(function (k, i) {
         var kid = (k.ad === 'genel') ? '' : k.id;
         h += '<div class="satir" data-izin-kanal="' + kacis(kid) + '" id="p-izin-' + i + '">' +
-          '<div class="satir-orta"><div class="satir-ad"># ' + kacis(k.ad) + '</div>' +
+          '<div class="satir-orta"><div class="satir-ad">' + (k.ust ? '↳ ' : '# ') + kacis(k.ad) + '</div>' +
           '<div class="satir-alt">Gören: ' + kacis(izinYazi(k.g, k.gc)) + ' · Yazan: ' +
           kacis(izinYazi(k.y, k.yc)) + '</div></div>' +
           '<button class="mini vurgulu">Düzenle</button></div>';

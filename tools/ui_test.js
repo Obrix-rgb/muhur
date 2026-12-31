@@ -229,13 +229,16 @@ const SUNUCU = {
   }),
   istekler: () => ({ ok: true, liste: [] }),
   kanallar: () => ({ ok: true, liste: [
-    { id: 'g_1_genel', ad: 'genel', g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true, okunmamis: 0 },
-    { id: 'g_1_duyuru', ad: 'duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false, okunmamis: 3 }
+    { id: 'g_1_genel', ad: 'genel', ust: '', g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true, okunmamis: 0 },
+    { id: 'g_1_duyuru', ad: 'duyuru', ust: '', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false, okunmamis: 3 },
+    { id: 'g_1_duyuru_dal', ad: 'dal-test', ust: 'g_1_duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false, okunmamis: 0 }
   ] }),
   mesajlar: () => ({ ok: true, liste: [], kanallar: [
-    { id: 'g_1_genel', ad: 'genel', g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true },
-    { id: 'g_1_duyuru', ad: 'duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false }
+    { id: 'g_1_genel', ad: 'genel', ust: '', g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true },
+    { id: 'g_1_duyuru', ad: 'duyuru', ust: '', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false },
+    { id: 'g_1_duyuru_dal', ad: 'dal-test', ust: 'g_1_duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false }
   ], kurucu: true }),
+  dalEkle: () => ({ ok: true, mesaj: 'Dal oluşturuldu: taslak', id: 'g_1_duyuru_taslak' }),
   aramaDurum: () => ({ ok: true, arama: {} }),
   okundu: () => ({ ok: true }),
   grupUyeler: () => ({
@@ -349,6 +352,37 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(getir('#sohbet-durum').textContent.indexOf('Kale') >= 0, 'sohbet durumu: sunucu adı + E2E');
   ok(getir('#btn-arama').classList.contains('gizli') === true, 'grup sohbetinde arama düğmesi gizli');
   ok(cagrilanlar.indexOf('kanallar') >= 0, 'kanallar köprüsü çağrıldı');
+
+  // ---- dal (kanal içi alt başlık): yalnız yönetici açabilir ----
+  const yanDalHtml = getir('#fx-yan-icerik').innerHTML;
+  ok(yanDalHtml.indexOf('data-dal-ekle="g_1_duyuru"') >= 0,
+    'yönetici: kanal altında "dal ekle" düğmesi var');
+  ok(yanDalHtml.indexOf('data-kanal="g_1_duyuru_dal"') >= 0, 'kanalın dalı yan sütunda listelendi');
+  const dalEkleDgm = secimler('#fx-yan-icerik [data-dal-ekle]')
+    .filter((d) => d.getAttribute('data-dal-ekle') === 'g_1_duyuru')[0];
+  ok(!!dalEkleDgm, 'duyuru kanalı için "dal ekle" düğmesi bulundu');
+  if (dalEkleDgm) {
+    dalEkleDgm.click();
+    await bekle(40);
+    ok(getir('#panel').innerHTML.indexOf('Dal ekle') >= 0, 'dal ekle paneli açıldı');
+    getir('#p-dalad').value = 'taslak';
+    getir('#p-dal-ekle').click();
+    await bekle(60);
+    ok(cagrilanlar.indexOf('dalEkle') >= 0, 'dal oluştur → dalEkle çağrıldı');
+    ok(cagriArg.dalEkle.a === 'g_1' && cagriArg.dalEkle.b === 'g_1_duyuru' &&
+      cagriArg.dalEkle.c === 'taslak', 'dalEkle çağrısı: grup + kanal + dal adı doğru');
+  }
+  const dalDgm = secimler('#fx-yan-icerik [data-kanal]')
+    .filter((d) => d.getAttribute('data-kanal') === 'g_1_duyuru_dal')[0];
+  ok(!!dalDgm, 'dal düğmesi yan sütunda tıklanabilir');
+  if (dalDgm) {
+    dalDgm.click();
+    await bekle(80);
+    ok(getir('#sohbet-ad').textContent === '# duyuru › dal-test', 'dal başlığı: # duyuru › dal-test');
+    const duyuruGeri = secimler('#fx-yan-icerik [data-kanal]')
+      .filter((d) => d.getAttribute('data-kanal') === 'g_1_duyuru')[0];
+    if (duyuruGeri) { duyuruGeri.click(); await bekle(80); }
+  }
 
   // ---- mesaj balonu: tarih+saat, tek çift tik (gönderildi/ulaştı/okundu) ----
   sandbox.__olay({ olay: 'mesaj', veri: { id: 'm1', sohbet: 'g_1', kanal: 'g_1_duyuru', yon: 'giden',
@@ -679,6 +713,7 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   const yanHtml = getir('#fx-yan-icerik').innerHTML;
   ok(yanHtml.indexOf('yan-kanal-ekle') < 0, 'yönetici olmayan: "kanal ekle" düğmesi gizli');
   ok(yanHtml.indexOf('yan-kanal-izinler') < 0, 'yönetici olmayan: "kanal izinleri" düğmesi gizli');
+  ok(yanHtml.indexOf('data-dal-ekle') < 0, 'yönetici olmayan: "dal ekle" düğmesi gizli');
   SUNUCU.mesajlar = eskiMesajlar;
 
   // ---- arama geçmişi ----

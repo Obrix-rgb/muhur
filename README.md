@@ -32,6 +32,10 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **Grup yönetimi**: grubu kuran üye, üyeleri atabilir ya da yasaklayabilir (yasaklı üye
   QR/kodla geri giremez). Ayrıca bir üyeyi **15 dakikalık geçici susturmaya** alabilir
   (süre boyunca mesaj/dosya yazamaz; üyelere sinyalle dağıtılır, kurucu süreyi erken kaldırabilir).
+- **Kanal içi dallar (thread)**: bir kanalın içinde ayrı alt başlık açılır (`↳ dal ekle`).
+  Dalı **yalnız grup yöneticisi** açar; dalın görünürlük/yazma izni kayıtlı değilse **üst kanaldan
+  devralınır**. Dalın mesajları kendi akar, yan sütunda kanalın altında girintili görünür
+  (başlık: `# duyuru › dal-adı`). Yeni `grup_dal` sinyali de yalnız kurucudan gelirse kabul edilir.
 - **Kanal izinleri (yönetici)**: her kanal için görünürlük (herkes / yalnız yönetici / seçili üyeler)
   ve yazma izni ayrı ayrı ayarlanır; değişiklikler gruptaki herkese yayınlanır, yetkisiz yazılan
   mesajlar karşı tarafta kabul edilmez. Görünmeyen kanallar yan sütunda hiç görünmez.

@@ -206,6 +206,8 @@ public final class Kopru {
             }
             case "kanalEkle":
                 return cek.kanalEkle(s1, s2);
+            case "dalEkle":
+                return cek.dalEkle(s1, s2, s3);
             case "kanalSil":
                 return cek.kanalSil(s1);
             case "kanallar": {

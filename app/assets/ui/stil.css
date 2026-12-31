@@ -420,6 +420,9 @@ main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .yan-kanal:active { background: rgba(255, 255, 255, .05); }
 .yan-kanal.aktif { background: rgba(124, 107, 247, .14); color: var(--metin); }
 .yan-kanal.ekle { color: #6F6D8A; font-size: 13px; }
+.yan-kanal.yan-dal { padding-left: 26px; font-size: 13.5px; }
+.yan-kanal.yan-dal .kanal-isaret { flex: 0 0 14px; width: 14px; opacity: .55; font-weight: 600; }
+.yan-kanal.yan-dal-ekle { padding-left: 26px; font-size: 12px; color: #6F6D8A; }
 .kanal-isaret { width: 16px; text-align: center; font-weight: 800; opacity: .8; flex: 0 0 16px; }
 .yan-satir { display: flex; align-items: center; gap: 9px; padding: 8px 7px; border-radius: 10px; }
 .yan-satir:active { background: rgba(255, 255, 255, .05); }

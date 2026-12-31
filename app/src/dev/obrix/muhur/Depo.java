@@ -14,7 +14,7 @@ import java.util.Map;
 /** Tüm veri cihazda: SQLite. Sunucu yok, bulut yok, senkron yok. */
 public final class Depo extends SQLiteOpenHelper {
     private static final String AD = "obrix_messages.db";
-    private static final int SURUM = 7;
+    private static final int SURUM = 8;
 
     /** Disk içerik anahtarı (paroladan türetilir, yalnız RAM'de durur). */
     private static volatile byte[] kasa;
@@ -85,7 +85,7 @@ public final class Depo extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE sohbet (id TEXT PRIMARY KEY, tip TEXT, ad TEXT, uyeler TEXT,"
                 + " son_zaman INTEGER DEFAULT 0, arsiv INTEGER DEFAULT 0, sabit INTEGER DEFAULT 0)");
         db.execSQL("CREATE TABLE kanal (id TEXT PRIMARY KEY, sohbet TEXT, ad TEXT, sira INTEGER DEFAULT 0,"
-                + " olusturma INTEGER DEFAULT 0)");
+                + " olusturma INTEGER DEFAULT 0, ust TEXT DEFAULT '')");
         db.execSQL("CREATE TABLE mesaj (id TEXT PRIMARY KEY, sohbet TEXT, kanal TEXT DEFAULT '',"
                 + " yon TEXT, tur TEXT, govde TEXT, dosya TEXT, ad TEXT, boy INTEGER DEFAULT 0,"
                 + " mime TEXT, ts INTEGER, durum TEXT, gonderen TEXT, ek TEXT,"
@@ -152,6 +152,10 @@ public final class Depo extends SQLiteOpenHelper {
                 db.execSQL("CREATE TABLE IF NOT EXISTS okunma (mesaj TEXT, uid TEXT,"
                         + " ts INTEGER DEFAULT 0, PRIMARY KEY(mesaj, uid))");
             } catch (Exception ignored) {}
+        }
+        if (eski < 8) {
+            // Dal (kanal içi alt başlık): ust = üst kanalın id'si, boşsa normal kanal.
+            try { db.execSQL("ALTER TABLE kanal ADD COLUMN ust TEXT DEFAULT ''"); } catch (Exception ignored) {}
         }
     }
 
@@ -512,30 +516,39 @@ public final class Depo extends SQLiteOpenHelper {
 
     // ---------------- kanal ----------------
     public void kanalEkle(String id, String sohbet, String ad) {
+        kanalEkle(id, sohbet, ad, "");
+    }
+
+    /** ust: kanal içi dal (thread) ise üst kanalın id'si, normal kanal ise "". */
+    public void kanalEkle(String id, String sohbet, String ad, String ust) {
         ContentValues v = new ContentValues();
         v.put("id", id);
         v.put("sohbet", sohbet);
         v.put("ad", ad);
         v.put("olusturma", System.currentTimeMillis());
+        v.put("ust", ust == null ? "" : ust);
         getWritableDatabase().insertWithOnConflict("kanal", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
     public List<Map<String, Object>> kanallar(String sohbet) {
         List<Map<String, Object>> l = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id,ad FROM kanal WHERE sohbet=? ORDER BY olusturma ASC", new String[]{sohbet})) {
+                "SELECT id,ad,ust FROM kanal WHERE sohbet=? ORDER BY olusturma ASC", new String[]{sohbet})) {
             while (c.moveToNext()) {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("id", c.getString(0));
                 m.put("ad", c.getString(1));
+                String ust = c.getString(2);
+                m.put("ust", ust == null ? "" : ust);
                 l.add(m);
             }
         }
         return l;
     }
 
+    /** Kanal silinince içindeki dallar da gider. */
     public void kanalSil(String id) {
-        getWritableDatabase().delete("kanal", "id=?", new String[]{id});
+        getWritableDatabase().delete("kanal", "id=? OR ust=?", new String[]{id, id});
     }
 
     // ---------------- mesaj ----------------
