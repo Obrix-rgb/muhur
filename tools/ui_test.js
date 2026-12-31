@@ -202,6 +202,7 @@ const sandbox = {
   parseFloat,
   isNaN,
   atob: (s) => Buffer.from(String(s), 'base64').toString('binary'),
+  navigator: { vibrate: () => {} },
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
@@ -240,6 +241,10 @@ const SUNUCU = {
   ], kurucu: true }),
   kanalSil: () => ({ ok: true, mesaj: 'Kanal ve içeriği silindi' }),
   grupSil: () => ({ ok: true, mesaj: 'Grup ve tüm verileri silindi: Kale' }),
+  mesajBilgi: () => ({ ok: true, durum: 'teslim', hedef: 2,
+    okuyan: [{ uid: 'ABCDE-FGHIJ', nick: 'Kartal' }],
+    gormeyen: [{ uid: 'KLMNO-PQRST', nick: 'Bora' }] }),
+  mesajSil: () => ({ ok: true, mesaj: 'Mesaj herkesten silindi' }),
   dalEkle: () => ({ ok: true, mesaj: 'Dal oluşturuldu: taslak', id: 'g_1_duyuru_taslak' }),
   aramaDurum: () => ({ ok: true, arama: {} }),
   okundu: () => ({ ok: true }),
@@ -510,12 +515,65 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   await bekle(20);
   ok(getir('#yanit-cubugu').classList.contains('gizli') === true, 'yanıt çubuğu iptal edilince kapandı');
 
+  // ---- sola kaydır: balon sola kayar, bırakınca eski yerine döner ve yanıt açar ----
+  if (m5b) {
+    m5b.__atesle('touchstart', { touches: [{ clientX: 220, clientY: 200 }] });
+    m5b.__atesle('touchmove', { touches: [{ clientX: 150, clientY: 202 }] });
+    ok(m5b.style.transform === 'translateX(-70px)', 'sola kaydırırken mesaj balonu da sola kayıyor');
+    m5b.__atesle('touchend', {});
+    await bekle(30);
+    ok(m5b.style.transform === '', 'bırakınca mesaj eski yerine döndü');
+    ok(getir('#yanit-cubugu').classList.contains('gizli') === false,
+      'sola kaydırınca da yanıt çubuğu açıldı');
+    getir('#yanit-iptal').click();
+    await bekle(20);
+  }
+
   // ---- mesaj menüsü: Yanıtla / Sil / İlet / tepki ----
   sandbox.__olay({ olay: 'mesaj', veri: { id: 'm4', sohbet: 'g_1', kanal: 'g_1_duyuru', yon: 'giden',
     tur: 'metin', govde: 'menü için', ts: Date.now(), durum: 'gonderildi', gonderen: 'ZZZZZ-YYYYY' } });
   await bekle(20);
   const m4 = (getir('#mesaj-alani').innerHTML.indexOf('data-mesaj="m4"') >= 0);
   ok(m4, 'menü testi icin m4 balonu var');
+
+  // ---- mesaj menüsü (uzun bas): Bilgi + yönetici başkasının mesajını herkesten silebilir ----
+  const m4b = secimler('#mesaj-alani [data-mesaj]').filter(function (x) {
+    return x.getAttribute('data-mesaj') === 'm4';
+  })[0];
+  ok(!!m4b, 'm4 balonu (menü için) bulundu');
+  if (m4b) {
+    m4b.__atesle('touchstart', { touches: [{ clientX: 10, clientY: 10 }] });
+    await bekle(600);
+    m4b.__atesle('touchend', {});
+    await bekle(30);
+    ok(getir('#panel').innerHTML.indexOf('p-m-bilgi') >= 0, 'giden mesaj menüsünde ⓘ Bilgi var');
+    const onceBilgi = cagrilanlar.length;
+    getir('#p-m-bilgi').click();
+    await bekle(60);
+    ok(cagrilanlar.slice(onceBilgi).indexOf('mesajBilgi') >= 0, 'Bilgi → mesajBilgi çağrıldı');
+    const bilgiHtml = getir('#panel').innerHTML;
+    ok(bilgiHtml.indexOf('✓ Gördü · 1/2') >= 0, 'bilgi paneli: Gördü 1/2');
+    ok(bilgiHtml.indexOf('Kartal') >= 0 && bilgiHtml.indexOf('Bora') >= 0,
+      'bilgi paneli: gören ve görmeyen adları listelendi');
+    getir('#p-kapat').click();
+    await bekle(20);
+  }
+  const m5b2 = secimler('#mesaj-alani [data-mesaj]').filter(function (x) {
+    return x.getAttribute('data-mesaj') === 'm5';
+  })[0];
+  if (m5b2) {
+    m5b2.__atesle('touchstart', { touches: [{ clientX: 10, clientY: 10 }] });
+    await bekle(600);
+    m5b2.__atesle('touchend', {});
+    await bekle(30);
+    ok(getir('#panel').innerHTML.indexOf('p-m-herkes') >= 0,
+      'yönetici: başkasının mesajında "Herkesten sil (yönetici)" var');
+    const onceMS = cagrilanlar.length;
+    getir('#p-m-herkes').click();
+    await bekle(40);
+    ok(cagrilanlar.slice(onceMS).indexOf('mesajSil') >= 0, 'yönetici sil → mesajSil çağrıldı');
+    ok(cagriArg.mesajSil.herkes === true, 'mesajSil herkes=true ile çağrıldı');
+  }
 
   // ---- dosya seçilince hemen gönderilmiyor: önizleme + yazı + gönder ----
   sandbox.__olay({ olay: 'dosyaSecildi', veri: { ok: true, id: 'd1', ad: 'foto.png', boy: 1234,

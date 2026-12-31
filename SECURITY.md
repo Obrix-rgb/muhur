@@ -95,6 +95,12 @@ sıfırlanır ve uyarı şeridi çıkar (birebir sohbette "güvenlik numarası d
   dallarının) mesajlarını, medya dosyalarını ve kanal kaydını siler. **Grup silme**: `grup_sil`
   sinyali alan cihaz grubu ve tüm verilerini siler (üye otomatik atılmış olur). İki sinyal de
   yalnız imzalı kurucudan kabul edilir; yetkisiz cihazlar silme yayınlayamaz.
+- **Yöneticinin başkasının mesajını silmesi (2.8.0)**: `msg_sil` gönderenin kendi mesajı değilse
+  alıcı cihaz yalnız **imzalı kurucu** bildirimini kabul eder (`fs` doğrulanır). Sıradan bir üye
+  başkasının mesajını herkesten silemez.
+- **Grup geçmişi (2.8.0)**: `grup_gecmis` sinyali yalnız grubun **üyesi** olan bir göndericiden
+  kabul edilir; alıcı her mesajı yalnız o kişinin görebildiği kanallardan alır (`kanalGorunur`).
+  Var olan mesaj id'leri yeniden yazılmaz (idempotent).
 - Yasak listesi (`grup_ban_<gid>`), susturma (`sustur_<gid>`), kanal izinleri
   (`kanal_izin_<gid>_<kanal>`) da aynı kasa anahtarıyla şifreli saklanır (2.3.1'den önce düz
   metindi; okuma eski kayıtları geriye uyumlu destekler).

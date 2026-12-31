@@ -176,10 +176,11 @@ public final class Depo extends SQLiteOpenHelper {
     public List<String> okunmamisGelenIdler(String sohbet, String kanal, int sinir) {
         List<String> l = new ArrayList<>();
         try {
-            String sql = (kanal == null || kanal.isEmpty())
+            // kanal == null → sohbetin tümü; kanal == "" → yalnız genel (kanal='') mesajları.
+            String sql = (kanal == null)
                     ? "SELECT id FROM mesaj WHERE sohbet=? AND yon='gelen' AND durum!='okundu' ORDER BY ts DESC LIMIT ?"
                     : "SELECT id FROM mesaj WHERE sohbet=? AND kanal=? AND yon='gelen' AND durum!='okundu' ORDER BY ts DESC LIMIT ?";
-            String[] args = (kanal == null || kanal.isEmpty())
+            String[] args = (kanal == null)
                     ? new String[]{sohbet, String.valueOf(sinir)}
                     : new String[]{sohbet, kanal, String.valueOf(sinir)};
             try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
@@ -201,10 +202,10 @@ public final class Depo extends SQLiteOpenHelper {
         return l;
     }
 
-    /** Bir kanalda (kanal='' → sohbetin tümü) okunmamış gelen mesaj sayısı. */
+    /** Bir kanalda okunmamış gelen mesaj sayısı (kanal == null → sohbetin tümü; "" → genel). */
     public int okunmamisSayi(String sohbet, String kanal) {
         try {
-            if (kanal == null || kanal.isEmpty()) {
+            if (kanal == null) {
                 try (Cursor c = getReadableDatabase().rawQuery(
                         "SELECT COUNT(*) FROM mesaj WHERE sohbet=? AND yon='gelen' AND durum!='okundu'",
                         new String[]{sohbet})) {
@@ -620,6 +621,19 @@ public final class Depo extends SQLiteOpenHelper {
         getWritableDatabase().update("mesaj", v, "id=?", new String[]{id});
     }
 
+    /** Mesajın durumu ("gonderildi" / "teslim" / "okundu" …). */
+    public String mesajDurumAl(String id) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT durum FROM mesaj WHERE id=? LIMIT 1", new String[]{id})) {
+            if (c.moveToFirst()) {
+                String d = c.getString(0);
+                return d == null ? "" : d;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
     /** Mesajın yönü: "giden" / "gelen" (yoksa ""). */
     public String mesajYon(String id) {
         try (Cursor c = getReadableDatabase().rawQuery(
@@ -696,7 +710,7 @@ public final class Depo extends SQLiteOpenHelper {
     public void tumunuOkundu(String sohbet, String kanal) {
         ContentValues v = new ContentValues();
         v.put("durum", "okundu");
-        if (kanal == null || kanal.isEmpty()) {
+        if (kanal == null) {
             getWritableDatabase().update("mesaj", v, "sohbet=? AND yon='gelen' AND durum!='okundu'",
                     new String[]{sohbet});
         } else {

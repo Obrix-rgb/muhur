@@ -1554,6 +1554,7 @@ public final class Cekirdek implements Ag.Dinleyici {
                     "ad", String.valueOf(s.get("ad")), "f", kurucu, "fs", kurucuImzasi(gid),
                     "u", us, "kanallar", kanalListesiIzinli(gid)));
             grupUyeleriYayinla(gid);
+            grupGecmisGonder(gid, uid);
         }
         olay("toast", nick + " gruba katıldı");
         yenile();
@@ -1617,6 +1618,42 @@ public final class Cekirdek implements Ag.Dinleyici {
         long benS = susturKalan(sohbet, kimlik.uid);
         m.put("benSusturuldu", benS > 0 ? (benS + 999) / 1000 : 0);
         return m;
+    }
+
+    /**
+     * Yeni katılan üyeye grubun önceki (metin) mesajlarını gönderir: görünür kanalların son
+     * 100 metin mesajı. Alıcı bunları kendi veritabanına ekler (grup_gecmis).
+     */
+    private void grupGecmisGonder(String gid, String hedefUid) {
+        if (ag == null || hedefUid == null || hedefUid.isEmpty()) return;
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || hedefUid.equals(kimlik.uid)) return;
+        List<Map<String, Object>> tum = new ArrayList<>();
+        for (Map<String, Object> k : depo.kanallar(gid)) {
+            String kid = String.valueOf(k.get("id"));
+            if (!kanalGorunur(gid, kid, hedefUid)) continue;
+            for (Map<String, Object> mm : depo.mesajlar(gid, mesajKanal(gid, kid), 100, 0)) {
+                if (!"metin".equals(String.valueOf(mm.get("tur")))) continue;
+                String govde = mm.get("govde") == null ? "" : String.valueOf(mm.get("govde"));
+                if (govde.isEmpty()) continue;
+                tum.add(mm);
+            }
+        }
+        if (tum.isEmpty()) return;
+        java.util.Collections.sort(tum, new java.util.Comparator<Map<String, Object>>() {
+            @Override
+            public int compare(Map<String, Object> a, Map<String, Object> b) {
+                return Long.compare(Json.alSayi(a, "ts", 0), Json.alSayi(b, "ts", 0));
+            }
+        });
+        int bas = Math.max(0, tum.size() - 100);
+        List<Object> liste = new ArrayList<>();
+        for (int i = bas; i < tum.size(); i++) {
+            Map<String, Object> mm = tum.get(i);
+            liste.add(Json.nesne("id", mm.get("id"), "kanal", mm.get("kanal"),
+                    "govde", mm.get("govde"), "ts", mm.get("ts"), "gonderen", mm.get("gonderen")));
+        }
+        ag.gonder(hedefUid, Json.nesne("t", "grup_gecmis", "gid", gid, "liste", liste));
     }
 
     /** QR/kod ile yeni katılan üyeye diğer üyelerin adreslerini gönderir. */
@@ -1908,6 +1945,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             case "grup_kanal_izin":
             case "grup_kanal_sil":
             case "grup_sil":
+            case "grup_gecmis":
             case "grup_sustur":
             case "grup_katil_istek":
             case "grup_katil_onay":
@@ -2052,6 +2090,11 @@ public final class Cekirdek implements Ag.Dinleyici {
                 }
                 grupUyeleriYayinla(gid);
                 grupUyeBilgiGonder(gid, uid);
+                // Yeni katılan üyeye önceki mesajları gönder (yönetici ya da kurucu yoksa)
+                if (yeni) {
+                    String kurucu0 = grupKurucu(gid);
+                    if (kurucu0.isEmpty() || kurucu0.equals(kimlik.uid)) grupGecmisGonder(gid, uid);
+                }
                 if (yeni) olay("toast", adm + " gruba katıldı");
                 yenile();
                 break;
@@ -2163,6 +2206,44 @@ public final class Cekirdek implements Ag.Dinleyici {
                 grupVerileriniSil(gid);
                 olay("toast", "Grup yöneticisi grubu sildi");
                 yenile();
+                break;
+            }
+            case "grup_gecmis": {
+                // Yeni katılan üyeye gelen geçmiş mesajlar: var olanlar atlanır, yalnız bu cihazda yoksa eklenir.
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty()) return;
+                Map<String, Object> sock = sohbetOku(gid);
+                if (sock == null) return;
+                List<String> uy = uyeListesi(String.valueOf(sock.get("uyeler")));
+                if (!uy.contains(uid)) return; // gönderen grubun üyesi olmalı
+                int n = 0;
+                for (Object o : Json.alDizi(m, "liste")) {
+                    if (!(o instanceof Map)) continue;
+                    Map<String, Object> x = castMap(o);
+                    String id = Json.al(x, "id", "");
+                    String kanal = Json.al(x, "kanal", "");
+                    String govde = Json.al(x, "govde", "");
+                    if (id.isEmpty() || govde.isEmpty()) continue;
+                    if (depo.mesajSahibi(id) != null) continue; // zaten var
+                    if (!kanalGorunur(gid, kanal, kimlik.uid)) continue; // göremediğim kanal
+                    String gonderen = Json.al(x, "gonderen", "");
+                    Map<String, Object> kayit = new LinkedHashMap<>();
+                    kayit.put("id", id);
+                    kayit.put("sohbet", gid);
+                    kayit.put("kanal", kanal);
+                    kayit.put("yon", kimlik.uid.equals(gonderen) ? "giden" : "gelen");
+                    kayit.put("tur", "metin");
+                    kayit.put("govde", govde);
+                    kayit.put("ts", Json.alSayi(x, "ts", System.currentTimeMillis()));
+                    kayit.put("durum", "okundu");
+                    kayit.put("gonderen", gonderen);
+                    depo.mesajYaz(kayit);
+                    n++;
+                }
+                if (n > 0) {
+                    olay("toast", "Önceki " + n + " mesaj gruba eklendi");
+                    yenile();
+                }
                 break;
             }
             case "grup_kanal_izin": {
@@ -2463,7 +2544,15 @@ public final class Cekirdek implements Ag.Dinleyici {
         if (!acik) return hata("Oturum kapalı");
         String[] sh = depo.mesajSahibi(id);
         if (sh == null) return hata("Mesaj bulunamadı");
-        if (!kimlik.uid.equals(sh[0])) return hata("Yalnızca kendi mesajını silebilirsin");
+        boolean benim = kimlik.uid.equals(sh[0]);
+        if (!benim) {
+            // Grup yöneticisi (kurucu) başkasının mesajını her zaman herkesten silebilir.
+            Map<String, Object> sb0 = sohbetOku(sohbet);
+            boolean grup0 = sb0 != null && "grup".equals(String.valueOf(sb0.get("tip")));
+            if (!(grup0 && herkes && grupSahibiMi(sohbet))) {
+                return hata("Yalnızca kendi mesajını silebilirsin");
+            }
+        }
         if (!herkes) {
             depo.mesajSil(id);
             olay("mesajSil", Json.nesne("id", id, "sohbet", sohbet));
@@ -2471,12 +2560,62 @@ public final class Cekirdek implements Ag.Dinleyici {
         }
         depo.mesajHerkesSil(id);
         Map<String, Object> sg = Json.nesne("t", "msg_sil", "id", id,
-                "kanal", sh[2] == null ? "" : sh[2], "gonderen", kimlik.uid);
+                "kanal", sh[2] == null ? "" : sh[2], "gonderen", sh[0]);
         Map<String, Object> sb = sohbetOku(sohbet);
-        if (sb != null && "grup".equals(String.valueOf(sb.get("tip")))) sg.put("gid", sohbet);
+        if (sb != null && "grup".equals(String.valueOf(sb.get("tip")))) {
+            sg.put("gid", sohbet);
+            // Yönetici başkasının mesajını silerken imzasını da ekler (karşı cihaz doğrular)
+            if (!benim) sg.put("fs", kurucuImzasi(sohbet));
+        }
         if (ag != null) for (String h : hedefler(sohbet)) ag.gonder(h, sg);
         olay("mesajSil", Json.nesne("id", id, "sohbet", sohbet));
-        return basarili("Mesaj herkesten silindi");
+        return basarili(benim ? "Mesaj herkesten silindi" : "Mesaj yönetici olarak herkesten silindi");
+    }
+
+    /** Mesaj bilgisi: kimler gördü, kimler görmedi (giden mesajların bilgi paneli). */
+    public Map<String, Object> mesajBilgi(String sohbet, String id) {
+        if (!acik) return hata("Oturum kapalı");
+        String[] sh = depo.mesajSahibi(id);
+        if (sh == null) return hata("Mesaj bulunamadı");
+        List<String> okuyan = depo.okuyanlar(id);
+        Map<String, Object> m = basarili("");
+        m.put("id", id);
+        m.put("durum", depo.mesajDurumAl(id));
+        m.put("hedef", digerUyeSayisi(sohbet));
+        m.put("yon", depo.mesajYon(id));
+        List<Object> gordu = new ArrayList<>();
+        for (String u : okuyan) {
+            if (kimlik != null && u.equals(kimlik.uid)) continue;
+            gordu.add(kisiOzet(u));
+        }
+        m.put("okuyan", gordu);
+        Map<String, Object> s = sohbetOku(sohbet);
+        List<Object> gormedi = new ArrayList<>();
+        if (s != null && "grup".equals(String.valueOf(s.get("tip")))) {
+            for (String u : uyeListesi(String.valueOf(s.get("uyeler")))) {
+                if (kimlik != null && u.equals(kimlik.uid)) continue;
+                if (okuyan.contains(u)) continue;
+                gormedi.add(kisiOzet(u));
+            }
+        } else {
+            String oteki = sohbet;
+            if (okuyan.contains(oteki)) {
+                // DM: karşı taraf okudı
+            } else gormedi.add(kisiOzet(oteki));
+        }
+        m.put("gormeyen", gormedi);
+        return m;
+    }
+
+    /** Bilgi panelsi için kişi özeti {uid, nick}. */
+    private Map<String, Object> kisiOzet(String uid) {
+        Map<String, Object> k = depo.kisiOku(uid);
+        String nick = k == null ? null : String.valueOf(k.get("nick"));
+        if (nick == null || nick.isEmpty() || "null".equals(nick)) nick = uid;
+        Map<String, Object> o = new LinkedHashMap<>();
+        o.put("uid", uid);
+        o.put("nick", nick);
+        return o;
     }
 
     public Map<String, Object> tepkiVer(String sohbet, String id, String emoji) {
@@ -2694,6 +2833,12 @@ public final class Cekirdek implements Ag.Dinleyici {
         List<String> idler = depo.okunmamisGelenIdler(sohbet, kanal, 200);
         depo.tumunuOkundu(sohbet, kanal);
         boolean gonder = !"0".equals(depo.ayar("okundu_gonder", "1"));
+        // Mesaj id'si yoksa (okunmamış yok) hiçbir şey bildirme: yoksa karşı cihaz eski
+        // "hepsini okundu yap" yoluna düşer ve grup tikleri yanlış mavi olur.
+        if (idler.isEmpty()) {
+            yenile();
+            return basarili("");
+        }
         if (ag != null && gonder) {
             Map<String, Object> sb = sohbetOku(sohbet);
             boolean grp = sb != null && "grup".equals(String.valueOf(sb.get("tip")));
@@ -2701,11 +2846,9 @@ public final class Cekirdek implements Ag.Dinleyici {
                 Map<String, Object> o = Json.nesne("t", "okundu", "sohbet", sohbet, "kanal",
                         kanal == null ? "" : kanal, "gonderen", kimlik.uid);
                 if (grp) o.put("gid", sohbet);
-                if (!idler.isEmpty()) {
-                    List<Object> l = new ArrayList<>();
-                    for (String id : idler) l.add(id);
-                    o.put("msgler", l);
-                }
+                List<Object> l = new ArrayList<>();
+                for (String id : idler) l.add(id);
+                o.put("msgler", l);
                 ag.gonder(h, o);
             }
         }
@@ -2906,7 +3049,16 @@ public final class Cekirdek implements Ag.Dinleyici {
             String id = Json.al(m, "id", "");
             if (id.isEmpty()) return;
             String[] sh = depo.mesajSahibi(id);
-            if (sh == null || !uid.equals(sh[0])) return; // yalnız gönderen silebilir
+            if (sh == null) return;
+            boolean sahibi = uid.equals(sh[0]);
+            if (!sahibi) {
+                // Grup yöneticisi başkasının mesajını silebilir: imzalı kurucu bildirimi şart.
+                Map<String, Object> sb = sohbetOku(sohbet);
+                boolean grup = sb != null && "grup".equals(String.valueOf(sb.get("tip")));
+                if (!grup) return;
+                String kurucu = yoneticiKurucu(sohbet, uid, m, null);
+                if (kurucu.isEmpty() || !uid.equals(kurucu)) return;
+            }
             depo.mesajHerkesSil(id);
             olay("mesajSil", Json.nesne("id", id, "sohbet", sohbet));
             yenile();

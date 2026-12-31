@@ -89,6 +89,8 @@ public final class Kopru {
                 return cek.mesajGonder(s1, s2, s3, Json.al(a, "yanit", ""));
             case "mesajSil":
                 return cek.mesajSil(s1, s2, Json.alBool(a, "herkes", false));
+            case "mesajBilgi":
+                return cek.mesajBilgi(s1, s2);
             case "tepki":
                 return cek.tepkiVer(s1, s2, s3);
             case "mesajIlet":

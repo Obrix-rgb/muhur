@@ -2109,15 +2109,17 @@
         }
         if (dx > 0) {
           kaydir = Math.min(76, dx);
-          el.style.transform = 'translateX(' + kaydir + 'px)';
+        } else {
+          kaydir = Math.max(-76, dx);
         }
+        el.style.transform = 'translateX(' + kaydir + 'px)';
       }, { passive: true });
       var bitir = function (ev) {
         if (!aktif) { el.style.transform = ''; return; }
         aktif = false;
         el.style.transition = 'transform .16s ease';
         el.style.transform = '';
-        if (kaydir >= 54) {
+        if (Math.abs(kaydir) >= 54) {
           var mm = mesajBul(el.getAttribute('data-mesaj'));
           if (mm) { yanitBaslat(mm); }
         }
@@ -2451,8 +2453,14 @@
     var m = mesajBul(id);
     if (!m) return;
     var giden = m.yon === 'giden';
+    var grupMu = !!(S.sohbet && (String(S.sohbet).substring(0, 2) === 'g_' || grupBul(S.sohbet)));
+    var yonetici = grupMu && !(S.kanalYonetici && S.kanalYonetici[S.sohbet] === false);
     var h = '<h3>Mesaj</h3>' +
       '<div class="ipucu">' + kacis(m.govde || (m.ad || 'dosya')) + '</div>';
+    if (giden) {
+      h += '<div class="satir" id="p-m-bilgi"><div class="satir-orta"><div class="satir-ad">ⓘ Bilgi</div>' +
+        '<div class="satir-alt">Kimler gördü, kimler görmedi</div></div></div>';
+    }
     if ((m.tur || 'metin') === 'metin') {
       h += '<div class="satir" id="p-m-yanitla"><div class="satir-orta"><div class="satir-ad">↩ Yanıtla</div></div></div>';
       h += '<div class="satir" id="p-m-tepki"><div class="satir-orta"><div class="satir-ad">😊 Tepki ekle</div></div></div>';
@@ -2482,10 +2490,16 @@
       h += '<div class="satir" id="p-m-herkes"><div class="satir-orta"><div class="satir-ad" style="color:#FFB3AE">' +
         '🚫 Herkesten sil</div><div class="satir-alt">Karşı tarafta da "Bu mesaj silindi" olur</div></div></div>';
     }
+    if (!giden && yonetici && (m.tur || 'metin') !== 'silindi') {
+      h += '<div class="satir" id="p-m-herkes"><div class="satir-orta"><div class="satir-ad" style="color:#FFB3AE">' +
+        '🚫 Herkesten sil (yönetici)</div><div class="satir-alt">Gruptaki herkesin cihazından silinir</div></div></div>';
+    }
     h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
     panel(h);
     var y = document.getElementById('p-m-yanitla');
     if (y) y.addEventListener('click', function () { panelKapat(); yanitBaslat(m); });
+    var bi = document.getElementById('p-m-bilgi');
+    if (bi) bi.addEventListener('click', function () { panelKapat(); mesajBilgiPaneli(m.id); });
     var t = document.getElementById('p-m-tepki');
     if (t) t.addEventListener('click', function () { tepkiHizli(m); });
     var dz = document.getElementById('p-m-duzenle');
@@ -2524,6 +2538,32 @@
       });
     });
     document.getElementById('p-kapat').addEventListener('click', panelKapat);
+  }
+
+  // ---- mesaj bilgisi: kimler gördü / görmedi ----
+  function mesajBilgiPaneli(id) {
+    cagir('mesajBilgi', { a: S.sohbet, b: id }).then(function (r) {
+      if (!r || !r.ok) return toast((r && r.hata) || 'Bilgi alınamadı');
+      var g = r.okuyan || [];
+      var gm = r.gormeyen || [];
+      var h = '<h3>ⓘ Mesaj bilgisi</h3>' +
+        '<div class="dikey-satir"><span>Durum</span><span class="deger">' +
+        (r.durum === 'okundu' ? 'Görüldü' : (r.durum === 'teslim' ? 'Ulaştı' : 'Gönderildi')) + '</span></div>' +
+        '<div class="yan-grup-baslik">✓ Gördü · ' + g.length + '/' + Number(r.hedef || 0) + '</div>';
+      if (!g.length) h += '<div class="ipucu">Henüz kimse görmedi.</div>';
+      g.forEach(function (u) {
+        h += '<div class="satir"><div class="satir-orta"><div class="satir-ad">' + kacis(u.nick || u.uid) + '</div></div></div>';
+      });
+      if (gm.length) {
+        h += '<div class="yan-grup-baslik">○ Görmedi · ' + gm.length + '</div>';
+        gm.forEach(function (u) {
+          h += '<div class="satir"><div class="satir-orta"><div class="satir-ad">' + kacis(u.nick || u.uid) + '</div></div></div>';
+        });
+      }
+      h += '<div class="dugme-satir"><button id="p-kapat">Kapat</button></div>';
+      panel(h);
+      document.getElementById('p-kapat').addEventListener('click', panelKapat);
+    });
   }
 
   // ---- sohbet içi arama ----

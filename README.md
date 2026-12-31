@@ -32,6 +32,13 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **Grup yönetimi**: grubu kuran üye, üyeleri atabilir ya da yasaklayabilir (yasaklı üye
   QR/kodla geri giremez). Ayrıca bir üyeyi **15 dakikalık geçici susturmaya** alabilir
   (süre boyunca mesaj/dosya yazamaz; üyelere sinyalle dağıtılır, kurucu süreyi erken kaldırabilir).
+  Yönetici, gruptaki **diğer üyelerin mesajlarını da her zaman herkesten silebilir** (imzalı).
+- **Mesaj bilgisi**: kendi (giden) mesajına uzun bas → **ⓘ Bilgi** → kimler gördü / kimler
+  görmedi (ad listesi + sayaç).
+- **Yeni üyeye geçmiş**: gruba sonradan katılan üyeye, görünür kanalların son 100 metin mesajı
+  `grup_gecmis` sinyaliyle aktarılır (mesajlarından haberdar olur).
+- **Okundu/okunmamış kanal başına**: her kanal ve dal kendi okunmamış sayacını taşır; “genel”
+  kanalı açmak diğer kanal/dalların sayacını sıfırlamaz.
 - **Kanal / dal / grup silme (yönetici)**: sohbet menüsünden (🗑 Bu kanalı sil / Bu dalı sil /
   Grubu herkes için sil) ya da Kanal izinleri panelindeki 🗑 düğmesiyle. Silinen kanalın/dalın
   mesajları, medyaları ve kaydı **herkesin cihazından** silinir (`grup_kanal_sil` sinyali).
