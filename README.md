@@ -35,6 +35,10 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
   Yönetici, gruptaki **diğer üyelerin mesajlarını da her zaman herkesten silebilir** (imzalı).
 - **Mesaj bilgisi**: kendi (giden) mesajına uzun bas → **ⓘ Bilgi** → kimler gördü / kimler
   görmedi (ad listesi + sayaç).
+- **Bağlantılar**: mesajdaki `http(s)://` / `www.` adresleri altı çizili bağlantı olur; dokununca
+  tarayıcıda açılır (köprü yalnız http/https kabul eder). Uzun basınca sistem metin seçimi kapalıdır.
+- **Yöneticinin sildiği mesaj**: "🚫 Yönetici tarafından silindi" olarak görünür (gönderenin kendi
+  silmesi "Bu mesaj silindi").
 - **Yeni üyeye geçmiş**: gruba sonradan katılan üyeye, görünür kanalların son 100 metin mesajı
   `grup_gecmis` sinyaliyle aktarılır (mesajlarından haberdar olur).
 - **Okundu/okunmamış kanal başına**: her kanal ve dal kendi okunmamış sayacını taşır; “genel”

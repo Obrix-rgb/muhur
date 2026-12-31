@@ -1580,6 +1580,14 @@
     el.addEventListener('touchmove', iptal);
     el.addEventListener('touchcancel', iptal);
     el.addEventListener('contextmenu', function (ev) { ev.preventDefault(); el.__uzunBasildi = true; cb(); });
+    // Uzun basma sistem metin seçimini (kelime seçmeyi) tetiklemesin: seçim başladıysa engelle
+    el.addEventListener('selectstart', function (ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      try {
+        var sec = window.getSelection && window.getSelection();
+        if (sec && sec.removeAllRanges) sec.removeAllRanges();
+      } catch (e) {}
+    });
   }
 
   function onayPaneli(baslik, metin, dugme, cb) {
@@ -2146,6 +2154,58 @@
         $('#p-kapat').addEventListener('click', panelKapat);
       });
     });
+    // mesajdaki bağlantı: tarayıcıda aç (köprü doğrular)
+    $$('#mesaj-alani [data-url]').forEach(function (a) {
+      a.addEventListener('click', function (ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev && ev.preventDefault) ev.preventDefault();
+        var u = a.getAttribute('data-url');
+        if (!u) return;
+        cagir('baglantiAc', { a: u }).then(function (r) {
+          if (r && !r.ok) toast((r && r.hata) || 'Bağlantı açılamadı');
+        });
+      });
+    });
+  }
+
+  /** Uzun basınca sistem metin seçimi (kelime seçme) olmasın — menüyü biz açarız. */
+  function secimKilitle() {
+    try {
+      document.addEventListener('contextmenu', function (e) { if (e && e.preventDefault) e.preventDefault(); });
+      document.addEventListener('selectstart', function (e) {
+        var t = e && e.target;
+        if (!t || !t.closest) return;
+        if (t.closest('#mesaj-alani')) { e.preventDefault(); }
+      });
+      document.addEventListener('selectionchange', function () {
+        try {
+          var s = window.getSelection ? window.getSelection() : null;
+          if (!s || !s.rangeCount || s.isCollapsed) return;
+          var a = s.anchorNode;
+          var e = a && a.nodeType === 1 ? a : (a && a.parentNode ? a.parentNode : a);
+          var icinde = !!(e && e.closest && e.closest('#mesaj-alani'));
+          if (icinde) s.removeAllRanges();
+        } catch (e2) {}
+      });
+    } catch (e) {}
+  }
+
+  /** Metindeki http(s)/www bağlantılarını tıklanabilir bağlantıya çevirir (tıklayınca köprü). */
+  function baglantiCevir(metin) {
+    if (!metin) return '';
+    var re = /((?:https?:\/\/|www\.)[^\s<>"'`]+)/gi;
+    var out = '', son = 0, m;
+    while ((m = re.exec(metin))) {
+      out += kacis(metin.slice(son, m.index));
+      var ham = m[1];
+      var url = ham.replace(/[.,;:!?)\]]+$/, '');
+      var artan = ham.slice(url.length);
+      var tam = /^www\./i.test(url) ? ('http://' + url) : url;
+      out += '<a class="baglanti" data-url="' + kacis(tam) + '">' + kacis(url) + '</a>' + kacis(artan);
+      son = m.index + ham.length;
+    }
+    out += kacis(metin.slice(son));
+    return out;
   }
 
   function balon(m, grupMu) {
@@ -2161,7 +2221,8 @@
       return '<div class="balon silindi ' + (giden ? 'giden' : 'gelen') + '" data-mesaj="' + kacis(m.id) + '">' +
         (grupMu && !giden && m.gonderen ? '<div class="gonderen" data-gonderen="' + kacis(m.gonderen) + '">' +
           kacis(m.ek || m.gonderen) + '</div>' : '') +
-        '<div class="silindi-yazi">🚫 Bu mesaj silindi</div>' +
+        '<div class="silindi-yazi">' + (m.silme === 'yonetici'
+          ? '🚫 Yönetici tarafından silindi' : '🚫 Bu mesaj silindi') + '</div>' +
         '<div class="meta">' + tarihSaat(m.ts) + '</div></div>';
     }
     if (m.yanit) {
@@ -2182,22 +2243,22 @@
       // Küçük önizleme (sohbette az yer kaplar); dokununca büyük açılır
       ic += '<img class="medya-buyut" data-buyuk="1" loading="lazy" src="' + medyaUrl(m.dosya) +
         '" alt="' + kacis(m.ad || 'resim') + '">';
-      if (m.govde) ic += kacis(m.govde);
+      if (m.govde) ic += baglantiCevir(m.govde);
     } else if (tur === 'video') {
       // Küçük video kutusu (oynatma düğmesi); dokununca büyük oynatıcı açılır
       ic += '<div class="video-kutu medya-buyut" data-video-src="' + medyaUrl(m.dosya) + '">' +
         '<video preload="metadata" muted playsinline src="' + medyaUrl(m.dosya) + '"></video>' +
         '<span class="video-oynat">▶</span></div>';
-      if (m.govde) ic += kacis(m.govde);
+      if (m.govde) ic += baglantiCevir(m.govde);
     } else if (tur === 'ses') {
       ic += '<audio controls preload="none" style="width:220px" src="' + medyaUrl(m.dosya) + '"></audio>';
     } else if (tur === 'dosya') {
       ic += '<a class="dosya-kart" href="' + medyaUrl(m.dosya) + '" target="_blank" download>' +
         '<span class="simg">📎</span><span class="dsag"><span class="dad">' + kacis(m.ad || 'dosya') +
         '</span><span class="dboy">' + boyutYazi(m.boy) + '</span></span></a>';
-      if (m.govde) ic += kacis(m.govde);
+      if (m.govde) ic += baglantiCevir(m.govde);
     } else {
-      ic += kacis(m.govde || '');
+      ic += baglantiCevir(m.govde || '');
     }
     var tik = '';
     if (giden) {
@@ -3787,6 +3848,7 @@
   }
 
   function acilis() {
+    secimKilitle();
     cagir('durum').then(function (r) {
       S.oto = !!(r && r.oto);
       if (r && r.acik) {

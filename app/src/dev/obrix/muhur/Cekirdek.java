@@ -2558,9 +2558,10 @@ public final class Cekirdek implements Ag.Dinleyici {
             olay("mesajSil", Json.nesne("id", id, "sohbet", sohbet));
             return basarili("Mesaj silindi");
         }
-        depo.mesajHerkesSil(id);
+        depo.mesajHerkesSil(id, benim ? "" : "yonetici");
         Map<String, Object> sg = Json.nesne("t", "msg_sil", "id", id,
                 "kanal", sh[2] == null ? "" : sh[2], "gonderen", sh[0]);
+        if (!benim) sg.put("silme", "yonetici");
         Map<String, Object> sb = sohbetOku(sohbet);
         if (sb != null && "grup".equals(String.valueOf(sb.get("tip")))) {
             sg.put("gid", sohbet);
@@ -3059,7 +3060,8 @@ public final class Cekirdek implements Ag.Dinleyici {
                 String kurucu = yoneticiKurucu(sohbet, uid, m, null);
                 if (kurucu.isEmpty() || !uid.equals(kurucu)) return;
             }
-            depo.mesajHerkesSil(id);
+            boolean yoneticiSildi = "yonetici".equals(Json.al(m, "silme", "")) || !sahibi;
+            depo.mesajHerkesSil(id, yoneticiSildi ? "yonetici" : "");
             olay("mesajSil", Json.nesne("id", id, "sohbet", sohbet));
             yenile();
             return;
@@ -3692,6 +3694,26 @@ public final class Cekirdek implements Ag.Dinleyici {
 
     public Map<String, Object> guncellemeAc(String url) {
         return Guncelleme.ac(ctx, url);
+    }
+
+    /** Mesajdaki bağlantı: yalnız http/https adresleri tarayıcıda açılır. */
+    public Map<String, Object> baglantiAc(String url) {
+        try {
+            String u = url == null ? "" : url.trim();
+            if (u.isEmpty()) return hata("Bağlantı boş");
+            String kucuk = u.toLowerCase();
+            if (!kucuk.startsWith("http://") && !kucuk.startsWith("https://")) {
+                return hata("Yalnız http/https bağlantıları açılabilir");
+            }
+            if (u.length() > 2048) return hata("Bağlantı çok uzun");
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    Uri.parse(u));
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return basarili("Bağlantı açıldı");
+        } catch (Exception e) {
+            return hata("Bağlantı açılamadı: " + e.getMessage());
+        }
     }
 
     // ---------------- ortak sonuçlar ----------------

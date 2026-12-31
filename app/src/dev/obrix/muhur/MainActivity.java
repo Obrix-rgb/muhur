@@ -79,6 +79,9 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
                 return true;
             }
         });
+        // Uzun basışta WebView'ın kendi metin seçimi / bağlam menüsü açılmasın (menüyü JS açar).
+        web.setOnLongClickListener(v -> true);
+        web.setOnCreateContextMenuListener((v, menu, info) -> { });
 
         kok = new FrameLayout(this);
         kok.setBackgroundColor(0xFF0D0C15);

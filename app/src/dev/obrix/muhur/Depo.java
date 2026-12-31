@@ -14,7 +14,7 @@ import java.util.Map;
 /** Tüm veri cihazda: SQLite. Sunucu yok, bulut yok, senkron yok. */
 public final class Depo extends SQLiteOpenHelper {
     private static final String AD = "obrix_messages.db";
-    private static final int SURUM = 8;
+    private static final int SURUM = 9;
 
     /** Disk içerik anahtarı (paroladan türetilir, yalnız RAM'de durur). */
     private static volatile byte[] kasa;
@@ -89,7 +89,8 @@ public final class Depo extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE mesaj (id TEXT PRIMARY KEY, sohbet TEXT, kanal TEXT DEFAULT '',"
                 + " yon TEXT, tur TEXT, govde TEXT, dosya TEXT, ad TEXT, boy INTEGER DEFAULT 0,"
                 + " mime TEXT, ts INTEGER, durum TEXT, gonderen TEXT, ek TEXT,"
-                + " duzenlendi INTEGER DEFAULT 0, gecmis TEXT DEFAULT '', yanit TEXT DEFAULT '')");
+                + " duzenlendi INTEGER DEFAULT 0, gecmis TEXT DEFAULT '', yanit TEXT DEFAULT '',"
+                + " silme TEXT DEFAULT '')");
         db.execSQL("CREATE INDEX mesaj_sohbet ON mesaj(sohbet, kanal, ts)");
         db.execSQL("CREATE TABLE tepki (mesaj TEXT, uid TEXT, emoji TEXT, ts INTEGER DEFAULT 0,"
                 + " PRIMARY KEY(mesaj, uid))");
@@ -156,6 +157,10 @@ public final class Depo extends SQLiteOpenHelper {
         if (eski < 8) {
             // Dal (kanal içi alt başlık): ust = üst kanalın id'si, boşsa normal kanal.
             try { db.execSQL("ALTER TABLE kanal ADD COLUMN ust TEXT DEFAULT ''"); } catch (Exception ignored) {}
+        }
+        if (eski < 9) {
+            // Herkesten silinen mesajın kim sildiği: "" = gönderen, "yonetici" = grup yöneticisi.
+            try { db.execSQL("ALTER TABLE mesaj ADD COLUMN silme TEXT DEFAULT ''"); } catch (Exception ignored) {}
         }
     }
 
@@ -723,7 +728,7 @@ public final class Depo extends SQLiteOpenHelper {
     public List<Map<String, Object>> mesajlar(String sohbet, String kanal, int limit, int offset) {
         List<Map<String, Object>> l = new ArrayList<>();
         String sql = "SELECT id,yon,tur,govde,dosya,ad,boy,mime,ts,durum,gonderen,kanal,ek,"
-                + "duzenlendi,gecmis,yanit FROM mesaj"
+                + "duzenlendi,gecmis,yanit,silme FROM mesaj"
                 + " WHERE sohbet=? AND kanal=? ORDER BY ts DESC LIMIT ? OFFSET ?";
         String[] args = new String[]{sohbet, kanal == null ? "" : kanal,
                 String.valueOf(limit), String.valueOf(offset)};
@@ -757,6 +762,8 @@ public final class Depo extends SQLiteOpenHelper {
                 }
                 m.put("gecmis", gecmis);
                 m.put("yanit", c.getString(15) == null ? "" : c.getString(15));
+                String silme = c.getString(16);
+                if (silme != null && !silme.isEmpty()) m.put("silme", silme);
                 try {
                     if ("giden".equals(c.getString(1))) {
                         m.put("okuyan", okuyanlar(c.getString(0)));
@@ -830,6 +837,11 @@ public final class Depo extends SQLiteOpenHelper {
 
     /** Herkesten sil: gövde boşalır, "silindi" olur (düzenleme geçmişi de gider). */
     public void mesajHerkesSil(String id) {
+        mesajHerkesSil(id, "");
+    }
+
+    /** silme: "" = gönderen sildi, "yonetici" = grup yöneticisi sildi. */
+    public void mesajHerkesSil(String id, String silme) {
         ContentValues v = new ContentValues();
         v.put("tur", "silindi");
         v.put("govde", "");
@@ -837,6 +849,7 @@ public final class Depo extends SQLiteOpenHelper {
         v.put("dosya", "");
         v.put("gecmis", "");
         v.put("duzenlendi", 0);
+        v.put("silme", silme == null ? "" : silme);
         getWritableDatabase().update("mesaj", v, "id=?", new String[]{id});
         getWritableDatabase().delete("tepki", "mesaj=?", new String[]{id});
     }

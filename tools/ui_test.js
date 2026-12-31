@@ -245,6 +245,7 @@ const SUNUCU = {
     okuyan: [{ uid: 'ABCDE-FGHIJ', nick: 'Kartal' }],
     gormeyen: [{ uid: 'KLMNO-PQRST', nick: 'Bora' }] }),
   mesajSil: () => ({ ok: true, mesaj: 'Mesaj herkesten silindi' }),
+  baglantiAc: () => ({ ok: true, mesaj: 'Bağlantı açıldı' }),
   dalEkle: () => ({ ok: true, mesaj: 'Dal oluşturuldu: taslak', id: 'g_1_duyuru_taslak' }),
   aramaDurum: () => ({ ok: true, arama: {} }),
   okundu: () => ({ ok: true }),
@@ -470,6 +471,30 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
     tur: 'silindi', govde: '', ts: Date.now(), durum: 'okunmadi', gonderen: 'ABCDE-FGHIJ' } });
   await bekle(30);
   ok(getir('#mesaj-alani').innerHTML.indexOf('Bu mesaj silindi') >= 0, 'silinen mesaj "Bu mesaj silindi" olarak çizildi');
+  sandbox.__olay({ olay: 'mesaj', veri: { id: 'm3y', sohbet: 'g_1', kanal: 'g_1_duyuru', yon: 'gelen',
+    tur: 'silindi', silme: 'yonetici', govde: '', ts: Date.now(), durum: 'okunmadi', gonderen: 'ABCDE-FGHIJ' } });
+  await bekle(30);
+  ok(getir('#mesaj-alani').innerHTML.indexOf('Yönetici tarafından silindi') >= 0,
+    'yöneticinin sildiği mesaj: "Yönetici tarafından silindi" yazıyor');
+
+  // ---- mesajdaki bağlantı: tıklanınca köprüyle açılır ----
+  sandbox.__olay({ olay: 'mesaj', veri: { id: 'm-link', sohbet: 'g_1', kanal: 'g_1_duyuru', yon: 'gelen',
+    tur: 'metin', govde: 'şuraya bak: https://ornek.org/yol?a=1 sonuna.', ts: Date.now(),
+    durum: 'okunmadi', gonderen: 'ABCDE-FGHIJ' } });
+  await bekle(30);
+  const linkHtml = getir('#mesaj-alani').innerHTML;
+  ok(linkHtml.indexOf('class="baglanti" data-url="https://ornek.org/yol?a=1"') >= 0,
+    'mesajdaki bağlantı tıklanabilir bağlantıya çevrildi');
+  const linkNodes = secimler('#mesaj-alani [data-url]')
+    .filter((x) => x.getAttribute('data-url') === 'https://ornek.org/yol?a=1');
+  ok(linkNodes.length >= 1, 'bağlantı düğümü bulundu');
+  if (linkNodes.length) {
+    const onceLink = cagrilanlar.length;
+    linkNodes[0].click();
+    await bekle(40);
+    ok(cagrilanlar.slice(onceLink).indexOf('baglantiAc') >= 0, 'bağlantıya tıklayınca baglantiAc çağrıldı');
+    ok(cagriArg.baglantiAc.a === 'https://ornek.org/yol?a=1', 'baglantiAc url doğru aktarıldı');
+  }
 
   // ---- küçük medya önizlemesi: video kutusu → dokununca büyük oynatıcı ----
   sandbox.__olay({ olay: 'mesaj', veri: { id: 'mv1', sohbet: 'g_1', kanal: 'g_1_duyuru', yon: 'gelen',

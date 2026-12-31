@@ -352,6 +352,8 @@ public final class Kopru {
                 return Guncelleme.playProtectAyarlari(cek.ctx);
             case "guncellemeAc":
                 return cek.guncellemeAc(s1);
+            case "baglantiAc":
+                return cek.baglantiAc(s1);
             case "qrBaslat":
                 return MainActivity.qrBaslat();
             case "qrDurdur":
