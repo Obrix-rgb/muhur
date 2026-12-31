@@ -600,7 +600,29 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
     ok(cagriArg.mesajSil.herkes === true, 'mesajSil herkes=true ile çağrıldı');
   }
 
-  // ---- dosya seçilince hemen gönderilmiyor: önizleme + yazı + gönder ----
+  // ---- 5 dk sınırı: eski mesaj düzenlenemez/herkesten silinemez (yönetici muaf) ----
+  sandbox.__olay({ olay: 'mesaj', veri: { id: 'm-eski', sohbet: 'g_1', kanal: 'g_1_duyuru', yon: 'giden',
+    tur: 'metin', govde: 'eski mesaj', ts: Date.now() - 6 * 60 * 1000, durum: 'okundu',
+    gonderen: 'ZZZZZ-YYYYY' } });
+  await bekle(30);
+  const eskiNode = secimler('#mesaj-alani [data-mesaj]').filter(function (x) {
+    return x.getAttribute('data-mesaj') === 'm-eski';
+  })[0];
+  if (eskiNode) {
+    eskiNode.__atesle('touchstart', { touches: [{ clientX: 10, clientY: 10 }] });
+    await bekle(600);
+    eskiNode.__atesle('touchend', {});
+    await bekle(30);
+    const eskiMenu = getir('#panel').innerHTML;
+    ok(eskiMenu.indexOf('p-m-duzenle') < 0, '5 dk geçince "Düzenle" menüde yok');
+    ok(eskiMenu.indexOf('p-m-benden') >= 0, '5 dk geçse de "Benden sil" var');
+    ok(eskiMenu.indexOf('p-m-herkes') >= 0 && eskiMenu.indexOf('Yönetici: süresiz') >= 0,
+      'yönetici: 5 dk geçse de herkesten silebilir');
+    getir('#p-kapat').click();
+    await bekle(20);
+  }
+
+  // ---- mesajlardaki bağlantı testi bitti, devam ---- 
   sandbox.__olay({ olay: 'dosyaSecildi', veri: { ok: true, id: 'd1', ad: 'foto.png', boy: 1234,
     mime: 'image/png', tur: 'resim', sohbet: 'g_1', kanal: 'g_1_duyuru' } });
   await bekle(30);
@@ -966,6 +988,34 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
     ok(getir('#guvenlik-serit').classList.contains('tehlike') === true,
       'anahtar değişti → şerit tehlike kipinde');
     SUNUCU.mesajlar = eskiMesajlar23;
+  }
+
+  // ---- DM'de 5 dk sınırı (yönetici yok): eski mesajda herkesten sil yok ----
+  getir('#ray-dm').click();
+  await bekle(40);
+  const dmler2 = secimler('#fx-yan-icerik [data-dm]').filter((d) => d.getAttribute('data-dm') === 'ABCDE-FGHIJ');
+  if (dmler2.length) {
+    dmler2[0].click();
+    await bekle(120);
+    sandbox.__olay({ olay: 'mesaj', veri: { id: 'm-dm-eski', sohbet: 'ABCDE-FGHIJ', kanal: '', yon: 'giden',
+      tur: 'metin', govde: 'dm eski', ts: Date.now() - 6 * 60 * 1000, durum: 'okundu',
+      gonderen: 'ZZZZZ-YYYYY' } });
+    await bekle(30);
+    const dmEski = secimler('#mesaj-alani [data-mesaj]').filter(function (x) {
+      return x.getAttribute('data-mesaj') === 'm-dm-eski';
+    })[0];
+    if (dmEski) {
+      dmEski.__atesle('touchstart', { touches: [{ clientX: 10, clientY: 10 }] });
+      await bekle(600);
+      dmEski.__atesle('touchend', {});
+      await bekle(30);
+      const dmMenu = getir('#panel').innerHTML;
+      ok(dmMenu.indexOf('p-m-herkes') < 0, 'DM: 5 dk geçen mesajda "Herkesten sil" yok');
+      ok(dmMenu.indexOf('p-m-duzenle') < 0, 'DM: 5 dk geçen mesajda "Düzenle" yok');
+      ok(dmMenu.indexOf('p-m-benden') >= 0, 'DM: "Benden sil" hâlâ var');
+      getir('#p-kapat').click();
+      await bekle(20);
+    }
   }
 
   console.log('\nSONUC: ' + gecen + ' gecti, ' + kalan + ' kaldi');

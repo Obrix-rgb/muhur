@@ -2502,10 +2502,12 @@ public final class Cekirdek implements Ag.Dinleyici {
         return l;
     }
 
-    // ---------------- mesaj düzenleme (15 dakika) ----------------
-    public static final long DUZENLEME_SURESI_MS = 15L * 60 * 1000;
+    // ---------------- mesaj düzenleme (5 dakika) ----------------
+    public static final long DUZENLEME_SURESI_MS = 5L * 60 * 1000;
+    /** Gönderen kendi mesajını herkesten silebilme penceresi (grup yöneticisi muaf). */
+    public static final long SILME_SURESI_MS = 5L * 60 * 1000;
 
-    /** Gönderdiğin bir mesajı 15 dakika içinde düzenler; eski hâller geçmişte saklanır. */
+    /** Gönderdiğin bir mesajı 5 dakika içinde düzenler; eski hâller geçmişte saklanır. */
     public Map<String, Object> mesajDuzenle(String sohbet, String id, String yeni) {
         if (!acik) return hata("Oturum kapalı");
         if (id == null || id.isEmpty()) return hata("Mesaj belirtilmedi");
@@ -2520,7 +2522,7 @@ public final class Cekirdek implements Ag.Dinleyici {
         try { ts0 = Long.parseLong(sh[3]); } catch (Exception ignored) { }
         long gecen = System.currentTimeMillis() - ts0;
         if (ts0 <= 0 || gecen > DUZENLEME_SURESI_MS) {
-            return hata("Mesajın üzerinden 15 dakikadan fazla geçti; artık düzenlenemez");
+            return hata("Mesajın üzerinden 5 dakikadan fazla geçti; artık düzenlenemez");
         }
         long simdi = System.currentTimeMillis();
         String mesajKanal = sh[2] == null ? "" : sh[2];
@@ -2545,11 +2547,12 @@ public final class Cekirdek implements Ag.Dinleyici {
         String[] sh = depo.mesajSahibi(id);
         if (sh == null) return hata("Mesaj bulunamadı");
         boolean benim = kimlik.uid.equals(sh[0]);
+        Map<String, Object> sb0 = sohbetOku(sohbet);
+        boolean grup0 = sb0 != null && "grup".equals(String.valueOf(sb0.get("tip")));
+        boolean yonetici = grup0 && grupSahibiMi(sohbet);
         if (!benim) {
             // Grup yöneticisi (kurucu) başkasının mesajını her zaman herkesten silebilir.
-            Map<String, Object> sb0 = sohbetOku(sohbet);
-            boolean grup0 = sb0 != null && "grup".equals(String.valueOf(sb0.get("tip")));
-            if (!(grup0 && herkes && grupSahibiMi(sohbet))) {
+            if (!(grup0 && herkes && yonetici)) {
                 return hata("Yalnızca kendi mesajını silebilirsin");
             }
         }
@@ -2557,6 +2560,15 @@ public final class Cekirdek implements Ag.Dinleyici {
             depo.mesajSil(id);
             olay("mesajSil", Json.nesne("id", id, "sohbet", sohbet));
             return basarili("Mesaj silindi");
+        }
+        // Herkesten silme: gönderen için 5 dakika (DM ve grup). Grup yöneticisi süresiz.
+        if (benim && !yonetici) {
+            long ts0 = 0;
+            try { ts0 = Long.parseLong(sh[3]); } catch (Exception ignored) { }
+            long gecen = System.currentTimeMillis() - ts0;
+            if (ts0 <= 0 || gecen > SILME_SURESI_MS) {
+                return hata("Mesajın üzerinden 5 dakikadan fazla geçti; artık herkesten silinemez (yalnızca benden sil)");
+            }
         }
         depo.mesajHerkesSil(id, benim ? "" : "yonetici");
         Map<String, Object> sg = Json.nesne("t", "msg_sil", "id", id,

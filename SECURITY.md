@@ -57,7 +57,7 @@ Sunucu yoktur: hesap veritabanı, e-posta, telefon numarası, bulut yedek yoktur
 |---|---|---|
 | `istek` / `istek_kabul` / `istek_red` | eş | kişi ekleme isteği |
 | `msg` | eş → eş | mesaj (gövde istemcide şifreli), `yanit` (alıntı) |
-| `msg_duzenle` / `msg_sil` | eş | 15 dk içinde düzenleme / herkesten silme (yalnız gönderen) |
+| `msg_duzenle` / `msg_sil` | eş | 5 dk içinde düzenleme / herkesten silme (gönderen); grup yöneticisi herkesinkini süresiz silebilir (imzalı `fs`) |
 | `msg_tepki` | eş | emoji tepkisi |
 | `dosya_bas` / `parca` / `dosya_son` | eş | medya (256 KB parça) |
 | `grup_*` | eş | davet, üyeler, kanal, kanal izni, susturma, at/ban, katılma isteği/onayı/reddi |

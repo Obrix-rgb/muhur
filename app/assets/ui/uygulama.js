@@ -2528,9 +2528,9 @@
     }
     if (giden && (m.tur || 'metin') === 'metin') {
       var gecen = Date.now() - Number(m.ts || 0);
-      if (gecen < 15 * 60 * 1000) {
+      if (gecen < 5 * 60 * 1000) {
         h += '<div class="satir" id="p-m-duzenle"><div class="satir-orta"><div class="satir-ad">✏️ Düzenle</div>' +
-          '<div class="satir-alt">' + Math.max(1, Math.ceil((15 * 60 * 1000 - gecen) / 60000)) + ' dk içinde düzenleyebilirsin</div></div></div>';
+          '<div class="satir-alt">' + Math.max(1, Math.ceil((5 * 60 * 1000 - gecen) / 60000)) + ' dk içinde düzenleyebilirsin</div></div></div>';
       }
       if (m.gecmis && m.gecmis.length) {
         h += '<div class="satir" id="p-m-gecmis"><div class="satir-orta"><div class="satir-ad">🕘 Düzenleme geçmişi</div>' +
@@ -2548,8 +2548,14 @@
     if (giden && (m.tur || 'metin') !== 'silindi') {
       h += '<div class="satir" id="p-m-benden"><div class="satir-orta"><div class="satir-ad">🗑 Benden sil</div>' +
         '<div class="satir-alt">Yalnız bu cihazdan kaldırılır</div></div></div>';
-      h += '<div class="satir" id="p-m-herkes"><div class="satir-orta"><div class="satir-ad" style="color:#FFB3AE">' +
-        '🚫 Herkesten sil</div><div class="satir-alt">Karşı tarafta da "Bu mesaj silindi" olur</div></div></div>';
+      var gecenSil = Date.now() - Number(m.ts || 0);
+      if (yonetici || gecenSil < 5 * 60 * 1000) {
+        h += '<div class="satir" id="p-m-herkes"><div class="satir-orta"><div class="satir-ad" style="color:#FFB3AE">' +
+          '🚫 Herkesten sil</div><div class="satir-alt">' + (yonetici
+            ? 'Yönetici: süresiz herkesten siler'
+            : Math.max(1, Math.ceil((5 * 60 * 1000 - gecenSil) / 60000)) +
+              ' dk içinde herkesten silebilirsin') + '</div></div></div>';
+      }
     }
     if (!giden && yonetici && (m.tur || 'metin') !== 'silindi') {
       h += '<div class="satir" id="p-m-herkes"><div class="satir-orta"><div class="satir-ad" style="color:#FFB3AE">' +

@@ -58,9 +58,11 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **Kullanıcı profili**: üyeye/kişiye dokununca takma ad, 11 haneli hesap numarası, çevrimiçi
   durumu ve ortak gruplar; oradan mesaj gönderme, sesli/görüntülü arama ve (yönetici isen)
   susturma/atma/banlama.
-- **Mesaj düzenleme (15 dk)**: kendi metin mesajını 15 dakika içinde düzenleyebilirsin; eski hâller
+- **Mesaj düzenleme (5 dk)**: kendi metin mesajını 5 dakika içinde düzenleyebilirsin; eski hâller
   "düzenlendi" etiketine dokununca tarih/saatleriyle görülür. Değişiklik karşı tarafa `msg_duzenle`
-  sinyaliyle gider.
+  sinyaliyle gider. **Herkesten sil** de gönderen için 5 dakika ile sınırlı (DM ve grup); süre
+  geçince yalnız "Benden sil" kalır. **Grup yöneticisi** herhangi bir mesajı süresiz herkesten
+  silebilir.
 - **Medya gönderimi (WhatsApp usulü)**: fotoğraf/video/dosya seçilince hemen gitmez; önizleme
   çubuğunda bekler, istediğin yazıyı ekleyip (ya da boş) gönderirsin. Yazı da iletilir.
 - **GIF**: yazı çubuğundaki **GIF** düğmesi klavyedeki (Gboard) GIF/çıkartma seçicisini açar;
