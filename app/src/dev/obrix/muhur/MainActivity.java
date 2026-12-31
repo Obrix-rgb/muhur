@@ -30,6 +30,7 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
     private static WeakReference<MainActivity> acik = new WeakReference<>(null);
     private static String bekleyenSohbet;
     private static String bekleyenKanal;
+    private static String bekleyenGrupFoto;
 
     private WebView web;
     private FrameLayout kok;
@@ -452,6 +453,25 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
         });
     }
 
+    public static void grupResimSeciciBaslat(final String gid) {
+        final MainActivity a = acik.get();
+        if (a == null) return;
+        bekleyenGrupFoto = gid;
+        a.ana.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("image/*");
+                    a.startActivityForResult(i, 44);
+                } catch (Exception e) {
+                    if (a.kopru != null) a.kopru.olay("toast", "Fotoğraf seçici açılamadı");
+                }
+            }
+        });
+    }
+
     public static void dosyaSeciciBaslat(final String sohbet, final String kanal) {
         final MainActivity a = acik.get();
         if (a == null) return;
@@ -476,6 +496,24 @@ public final class MainActivity extends Activity implements Kopru.Yuva {
     @Override
     protected void onActivityResult(int istek, int sonuc, Intent veri) {
         super.onActivityResult(istek, sonuc, veri);
+        if (istek == 44 && sonuc == RESULT_OK && veri != null && veri.getData() != null) {
+            final Uri uri = veri.getData();
+            final String gid = bekleyenGrupFoto;
+            bekleyenGrupFoto = null;
+            final Cekirdek cek = Cekirdek.al(this);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    Map<String, Object> m = cek.grupResimAyarla(gid, uri.toString());
+                    if (kopru != null) {
+                        kopru.olay("toast", Json.alBool(m, "ok", false)
+                                ? Json.al(m, "mesaj", "Grup fotoğrafı kaydedildi")
+                                : Json.al(m, "hata", "Fotoğraf eklenemedi"));
+                    }
+                }
+            }).start();
+            return;
+        }
         if ((istek == 42 || istek == 43) && sonuc == RESULT_OK && veri != null && veri.getData() != null) {
             final boolean kaydet = istek == 42;
             final Uri uri = veri.getData();

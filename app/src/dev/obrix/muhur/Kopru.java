@@ -73,7 +73,14 @@ public final class Kopru {
                 return cek.genelDurum();
             case "sohbetler": {
                 Map<String, Object> m = Cekirdek.basarili("");
-                m.put("liste", cek.depo.sohbetler());
+                java.util.List<Map<String, Object>> l = cek.depo.sohbetler();
+                for (Map<String, Object> x : l) {
+                    if ("grup".equals(String.valueOf(x.get("tip")))) {
+                        String r = cek.depo.ayar("grup_resim_" + x.get("id"), "");
+                        if (r != null && !r.isEmpty()) x.put("resim", r);
+                    }
+                }
+                m.put("liste", l);
                 return m;
             }
             case "kisiler": {
@@ -214,6 +221,11 @@ public final class Kopru {
                 return cek.kanalSil(s1);
             case "grupSil":
                 return cek.grupSil(s1);
+            case "grupResimSec":
+                MainActivity.grupResimSeciciBaslat(s1);
+                return Cekirdek.basarili("");
+            case "grupResimKaldir":
+                return cek.grupResimKaldir(s1);
             case "kanallar": {
                 Map<String, Object> m = Cekirdek.basarili("");
                 m.put("liste", cek.gorunurKanallar(s1));

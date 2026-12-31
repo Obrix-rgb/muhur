@@ -219,7 +219,8 @@ const SUNUCU = {
   }),
   sohbetler: () => ({
     ok: true, liste: [
-      { id: 'g_1', tip: 'grup', ad: 'Kale', uyeler: 'ABCDE-FGHIJ', son_zaman: 1700000000000, okunmadi: 1, son: 'selam' },
+      { id: 'g_1', tip: 'grup', ad: 'Kale', uyeler: 'ABCDE-FGHIJ', son_zaman: 1700000000000, okunmadi: 1, son: 'selam',
+        resim: 'data:image/jpeg;base64,AAAA' },
       { id: 'ABCDE-FGHIJ', tip: 'birey', ad: '', son: 'hi', son_zaman: 1700000000000, okunmadi: 0 }
     ]
   }),
@@ -246,6 +247,8 @@ const SUNUCU = {
     gormeyen: [{ uid: 'KLMNO-PQRST', nick: 'Bora' }] }),
   mesajSil: () => ({ ok: true, mesaj: 'Mesaj herkesten silindi' }),
   baglantiAc: () => ({ ok: true, mesaj: 'Bağlantı açıldı' }),
+  grupResimSec: () => ({ ok: true }),
+  grupResimKaldir: () => ({ ok: true, mesaj: 'Grup fotoğrafı kaldırıldı' }),
   dalEkle: () => ({ ok: true, mesaj: 'Dal oluşturuldu: taslak', id: 'g_1_duyuru_taslak' }),
   aramaDurum: () => ({ ok: true, arama: {} }),
   okundu: () => ({ ok: true }),
@@ -349,6 +352,19 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(yan.indexOf('Üyeler · 2') >= 0, 'sunucu görünümü: üye sayısı');
   ok(getir('#fx-yan-ust').innerHTML.indexOf('Kale') >= 0, 'yan sütun başlığı sunucu adı');
 
+  // ---- grup fotoğrafı: ray düğmesi ve yan sütun başlığında görünür ----
+  ok(getir('#ray-sunucular').innerHTML.indexOf('ray-foto') >= 0,
+    'grup fotoğrafı ray düğmesinde görünüyor');
+  ok(getir('#fx-yan-ust').innerHTML.indexOf('yan-foto') >= 0,
+    'grup fotoğrafı yan sütun başlığında görünüyor');
+
+  // ---- kanal/dal sayaçları ANINDA güncellenir (optimistik) ----
+  sandbox.__olay({ olay: 'mesaj', veri: { id: 'm-sayac', sohbet: 'g_1', kanal: 'g_1_genel', yon: 'gelen',
+    tur: 'metin', govde: 'sayaç', ts: Date.now(), durum: 'okunmadi', gonderen: 'ABCDE-FGHIJ' } });
+  const yanSayac = getir('#fx-yan-icerik').innerHTML;
+  ok(/data-kanal=""[\s\S]{0,400}kanal-sayi" title="okunmamış mesaj">1</.test(yanSayac),
+    'gelen mesaj → kanal sayacı anında arttı (1)');
+
   // kanala gir
   const kanallar = secimler('#fx-yan-icerik [data-kanal]');
   const duyuru = kanallar.filter((k) => k.getAttribute('data-kanal') === 'g_1_duyuru')[0];
@@ -399,6 +415,18 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
     'yönetici: sohbet menüsünde "kanalı sil" düğmesi var');
   ok(getir('#panel').innerHTML.indexOf('p-grup-sil-all') >= 0,
     'yönetici: "grubu herkes için sil" düğmesi var');
+  ok(getir('#panel').innerHTML.indexOf('p-grup-foto') >= 0,
+    'yönetici: "grup fotoğrafı" düğmesi var');
+  ok(getir('#panel').innerHTML.indexOf('p-grup-foto-sil') >= 0,
+    'grup fotoğrafı varken "Kaldır" düğmesi var');
+  const onceFoto = cagrilanlar.length;
+  getir('#p-grup-foto').click();
+  await bekle(40);
+  ok(cagrilanlar.slice(onceFoto).indexOf('grupResimSec') >= 0, 'grup fotoğrafı → grupResimSec çağrıldı');
+  ok(cagriArg.grupResimSec.a === 'g_1', 'grupResimSec çağrısı: doğru grup id');
+  // menüyü geri aç (fotoğraf tıklaması paneli kapatır)
+  getir('#btn-sohbet-menu').click();
+  await bekle(40);
   const onceKS = cagrilanlar.length;
   getir('#p-kanal-sil').click();
   await bekle(40);

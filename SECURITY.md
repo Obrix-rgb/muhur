@@ -101,6 +101,9 @@ sıfırlanır ve uyarı şeridi çıkar (birebir sohbette "güvenlik numarası d
 - **Grup geçmişi (2.8.0)**: `grup_gecmis` sinyali yalnız grubun **üyesi** olan bir göndericiden
   kabul edilir; alıcı her mesajı yalnız o kişinin görebildiği kanallardan alır (`kanalGorunur`).
   Var olan mesaj id'leri yeniden yazılmaz (idempotent).
+- **Grup fotoğrafı (2.8.4)**: `grup_resim` sinyali yalnız **imzalı kurucudan** (`fs`) kabul edilir;
+  içerik `data:image/…` (≤400 KB) olmalıdır. Kayıt `grup_resim_<gid>` ayarında (SQLite `ayar`,
+  düz metin — görsel kamuya açık bir simgedir). Görsel 200×200 JPEG'e küçültülür.
 - Yasak listesi (`grup_ban_<gid>`), susturma (`sustur_<gid>`), kanal izinleri
   (`kanal_izin_<gid>_<kanal>`) da aynı kasa anahtarıyla şifreli saklanır (2.3.1'den önce düz
   metindi; okuma eski kayıtları geriye uyumlu destekler).

@@ -1552,7 +1552,8 @@ public final class Cekirdek implements Ag.Dinleyici {
         if (ag != null) {
             ag.gonder(uid, Json.nesne("t", "grup_katil_onay", "gid", gid,
                     "ad", String.valueOf(s.get("ad")), "f", kurucu, "fs", kurucuImzasi(gid),
-                    "u", us, "kanallar", kanalListesiIzinli(gid)));
+                    "u", us, "kanallar", kanalListesiIzinli(gid),
+                    "resim", depo.ayar("grup_resim_" + gid, "")));
             grupUyeleriYayinla(gid);
             grupGecmisGonder(gid, uid);
         }
@@ -1793,6 +1794,82 @@ public final class Cekirdek implements Ag.Dinleyici {
             depo.yonetimYaz("grup_ban_" + gid, "");
             depo.yonetimYaz("sustur_" + gid, "");
         } catch (Throwable ignored) {}
+        depo.ayarYaz("grup_resim_" + gid, "");
+    }
+
+    // ---------------- grup fotoğrafı (yalnız yönetici) ----------------
+
+    /** Seçilen görseli 200×200 JPEG'e küçültüp data URL olarak döndürür (başarısızsa null). */
+    private String resimKucult(String uriStr) {
+        try {
+            Uri uri = Uri.parse(uriStr);
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            InputStream i1 = ctx.getContentResolver().openInputStream(uri);
+            if (i1 == null) return null;
+            android.graphics.BitmapFactory.decodeStream(i1, null, o);
+            i1.close();
+            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int k = 1;
+            int en = Math.max(o.outWidth, o.outHeight);
+            while (en / k > 480) k *= 2;
+            android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
+            o2.inSampleSize = k;
+            InputStream i2 = ctx.getContentResolver().openInputStream(uri);
+            if (i2 == null) return null;
+            android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeStream(i2, null, o2);
+            i2.close();
+            if (bm == null) return null;
+            int w = bm.getWidth(), h = bm.getHeight(), yan = Math.min(w, h);
+            android.graphics.Bitmap kare = android.graphics.Bitmap.createBitmap(bm,
+                    (w - yan) / 2, (h - yan) / 2, yan, yan);
+            android.graphics.Bitmap olcek = android.graphics.Bitmap.createScaledBitmap(kare, 200, 200, true);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            olcek.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos);
+            byte[] jpeg = bos.toByteArray();
+            if (jpeg.length > 40000) {
+                bos.reset();
+                olcek.compress(android.graphics.Bitmap.CompressFormat.JPEG, 45, bos);
+                jpeg = bos.toByteArray();
+            }
+            return "data:image/jpeg;base64," + Kripto.b64(jpeg);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Grup fotoğrafını kaydeder ve üyelere (imzalı) yayınlar. Yalnız grup yöneticisi. */
+    public Map<String, Object> grupResimAyarla(String gid, String uriStr) {
+        if (!acik) return hata("Oturum kapalı");
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (!grupSahibiMi(gid)) return hata("Yalnız grup yöneticisi grup fotoğrafı ekleyebilir");
+        String dataUrl = resimKucult(uriStr);
+        if (dataUrl == null) return hata("Fotoğraf okunamadı");
+        return grupResimYaz(gid, dataUrl);
+    }
+
+    /** Grup fotoğrafını kaldırır (yalnız grup yöneticisi). */
+    public Map<String, Object> grupResimKaldir(String gid) {
+        if (!acik) return hata("Oturum kapalı");
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (!grupSahibiMi(gid)) return hata("Yalnız grup yöneticisi grup fotoğrafını değiştirebilir");
+        return grupResimYaz(gid, "");
+    }
+
+    private Map<String, Object> grupResimYaz(String gid, String dataUrl) {
+        depo.ayarYaz("grup_resim_" + gid, dataUrl == null ? "" : dataUrl);
+        Map<String, Object> s = sohbetOku(gid);
+        if (s != null && ag != null) {
+            for (String uid : uyeListesi(String.valueOf(s.get("uyeler")))) {
+                if (uid.equals(kimlik.uid)) continue;
+                ag.gonder(uid, Json.nesne("t", "grup_resim", "gid", gid,
+                        "img", dataUrl == null ? "" : dataUrl, "fs", kurucuImzasi(gid)));
+            }
+        }
+        yenile();
+        return basarili(dataUrl == null || dataUrl.isEmpty() ? "Grup fotoğrafı kaldırıldı" : "Grup fotoğrafı kaydedildi");
     }
 
     /** Yerel kullanıcı bu grupta kanal açabilir mi? (yalnız grup yöneticisi = kurucu) */
@@ -1945,6 +2022,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             case "grup_kanal_izin":
             case "grup_kanal_sil":
             case "grup_sil":
+            case "grup_resim":
             case "grup_gecmis":
             case "grup_sustur":
             case "grup_katil_istek":
@@ -2208,6 +2286,19 @@ public final class Cekirdek implements Ag.Dinleyici {
                 yenile();
                 break;
             }
+            case "grup_resim": {
+                // Grup fotoğrafı: yalnız imzalı kurucudan gelen değişiklik geçerli.
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty() || sohbetOku(gid) == null) return;
+                String kurucu = yoneticiKurucu(gid, uid, m, pub);
+                if (kurucu.isEmpty() || !uid.equals(kurucu)) return;
+                String img = Json.al(m, "img", "");
+                if (img.length() > 400000) return;
+                if (!img.isEmpty() && !img.startsWith("data:image/")) return;
+                depo.ayarYaz("grup_resim_" + gid, img);
+                yenile();
+                break;
+            }
             case "grup_gecmis": {
                 // Yeni katılan üyeye gelen geçmiş mesajlar: var olanlar atlanır, yalnız bu cihazda yoksa eklenir.
                 String gid = Json.al(m, "gid", "");
@@ -2367,6 +2458,11 @@ public final class Cekirdek implements Ag.Dinleyici {
                     kanalVar = true;
                 }
                 if (!kanalVar) depo.kanalEkle(gid + "_genel", gid, "genel");
+                // Yeni üyeye grubun fotoğrafı da gelir (onaylayan yönetici gönderir).
+                String grFoto = Json.al(m, "resim", "");
+                if (!grFoto.isEmpty() && grFoto.startsWith("data:image/") && grFoto.length() <= 400000) {
+                    depo.ayarYaz("grup_resim_" + gid, grFoto);
+                }
                 depo.ayarYaz("katilma_bekle_" + gid, "");
                 List<Object> tum = new ArrayList<>();
                 tum.add(kimlik.uid);

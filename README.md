@@ -55,6 +55,10 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
   Dalı **yalnız grup yöneticisi** açar; dalın görünürlük/yazma izni kayıtlı değilse **üst kanaldan
   devralınır**. Dalın mesajları kendi akar, yan sütunda kanalın altında girintili görünür
   (başlık: `# duyuru › dal-adı`). Yeni `grup_dal` sinyali de yalnız kurucudan gelirse kabul edilir.
+- **Grup fotoğrafı (yönetici)**: sohbet başlığı ⋮ → 🖼 Grup fotoğrafı (ve "Kaldır"). Seçilen görsel
+  200×200 JPEG'e küçültülüp `data:image/jpeg;base64,…` olarak saklanır, imzalı `grup_resim` sinyaliyle
+  üyelere yayılır; ray simgesinde, yan sütun başlığında ve sohbet başlığında görünür. Yeni katılan
+  üyeye onay (`grup_katil_onay`) ile birlikte gelir. Yalnız grup yöneticisi değiştirebilir.
 - **Kanal izinleri (yönetici)**: her kanal için görünürlük (herkes / yalnız yönetici / seçili üyeler)
   ve yazma izni ayrı ayrı ayarlanır; değişiklikler gruptaki herkese yayınlanır, yetkisiz yazılan
   mesajlar karşı tarafta kabul edilmez. Görünmeyen kanallar yan sütunda hiç görünmez.

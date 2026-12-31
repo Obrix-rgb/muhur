@@ -393,6 +393,11 @@ html.acik .balon.gelen a.baglanti { color: #2C63C8; }
 }
 .ray-btn.kucuk { width: 34px; height: 34px; border-radius: 10px; font-size: 15px; }
 .ray-btn.ray-ekle { background: transparent; border: 1px dashed rgba(255, 255, 255, .16); color: var(--solgun); }
+.ray-btn img.ray-foto { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.avatar img.avatar-foto { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.yan-foto-kutu { flex: 0 0 28px; }
+.yan-foto-kutu:empty { display: none; }
+.yan-foto { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; display: block; }
 .ray-ayrac { width: 26px; height: 2px; border-radius: 2px; background: var(--cizgi); }
 .ray-liste { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .ray-alt { margin-top: auto; padding-top: 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -409,7 +414,7 @@ html.acik .balon.gelen a.baglanti { color: #2C63C8; }
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 14px 12px 12px; border-bottom: 1px solid var(--cizgi);
 }
-.yan-baslik { font-size: 16px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yan-baslik { font-size: 16px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .yan-dgm {
   width: 34px; height: 34px; flex: 0 0 34px; border-radius: 10px; border: 1px solid var(--cizgi);
   background: var(--yuzey); color: var(--metin); font-size: 17px; font-family: inherit; line-height: 1;
