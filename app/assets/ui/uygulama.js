@@ -315,6 +315,15 @@
   function panelKapat() {
     $('#katman').classList.add('gizli');
     $('#panel').innerHTML = '';
+    // NSFW uyarısı onaylanmadan kapatıldıysa ekrandan çık
+    if (S.nsfwAktif) {
+      var a = S.nsfwAktif;
+      S.nsfwAktif = null;
+      var ek3 = document.getElementById('ekran-sohbet');
+      if (ek3) ek3.classList.remove('nsfw-gizli');
+      if (a.tur === 'grup') { gorunum = 'dm'; cizRay(); cizYan(); }
+      else { ekranGoster('ana'); S.sohbet = null; S.kanal = ''; }
+    }
   }
   $('#katman').addEventListener('click', function (ev) {
     if (ev.target.id === 'katman') panelKapat();
@@ -565,6 +574,7 @@
         // Grup kanallarının okunmamış sayılarını her açılışta tazele
         if (gorunum && gorunum !== 'dm') {
           kanallariYukle(gorunum, function () { if (gorunum !== 'dm') cizYan(); });
+          nsfwGrupKontrol(gorunum);
         }
       });
       uzunBas(el, function () { sohbetMenu(el.getAttribute('data-sunucu')); });
@@ -675,7 +685,7 @@
     var ad = sohbetAdi(s);
     ust.innerHTML = '<div class="yan-foto-kutu">' +
       (s.resim ? '<img class="yan-foto" src="' + kacis(s.resim) + '" alt="">' : '') +
-      '</div><div class="yan-baslik" title="' + kacis(ad) + '">' + kacis(ad) + '</div>' +
+      '</div><div class="yan-baslik" title="' + kacis(ad) + '">' + (s.nsfw ? '🔞 ' : '') + kacis(ad) + '</div>' +
       '<button class="yan-dgm" id="yan-sunucu-menu" title="Sunucu menüsü">⋮</button>';
     var sn = document.getElementById('yan-sunucu-menu');
     if (sn) sn.addEventListener('click', function () { sohbetMenu(id); });
@@ -693,6 +703,7 @@
       var n = Number(k.okunmamis) || 0;
       h += '<button class="yan-kanal' + (acikKanal === kid ? ' aktif' : '') + '" data-kanal="' +
         kacis(kid) + '"><span class="kanal-isaret">#</span>' + kacis(k.ad) +
+        (k.nsfw ? ' <span class="kanal-nsfw" title="NSFW (18+)">🔞</span>' : '') +
         (k.yazabilir === false ? ' <span class="kanal-kilit">🔒</span>' : '') +
         (n > 0 ? '<span class="kanal-sayi" title="okunmamış mesaj">' + n + '</span>' : '') + '</button>';
       // Kanalın dalları (alt başlıklar) — kanalın hemen altında, girintili.
@@ -701,6 +712,7 @@
         h += '<button class="yan-kanal yan-dal' + (acikKanal === d.id ? ' aktif' : '') + '" data-kanal="' +
           kacis(d.id) + '" title="' + kacis(k.ad) + ' › ' + kacis(d.ad) +
           '"><span class="kanal-isaret">↳</span>' + kacis(d.ad) +
+          (d.nsfw ? ' <span class="kanal-nsfw" title="NSFW (18+)">🔞</span>' : '') +
           (d.yazabilir === false ? ' <span class="kanal-kilit">🔒</span>' : '') +
           (dn > 0 ? '<span class="kanal-sayi" title="okunmamış mesaj">' + dn + '</span>' : '') + '</button>';
       });
@@ -790,6 +802,75 @@
         kl[i].okunmamis = (Number(kl[i].okunmamis) || 0) + 1;
         return;
       }
+    }
+  }
+
+  // ---------------------------------------------------------------- NSFW (18+) uyarı
+  function nsfwOnayli(gid, anahtar) {
+    if (S.nsfwOnay && S.nsfwOnay[gid + ':' + anahtar]) return true;
+    try { if (localStorage.getItem('nsfwOnay:' + gid + ':' + anahtar) === '1') return true; } catch (e) {}
+    return false;
+  }
+
+  function nsfwOnayla(gid, anahtar, kalici) {
+    if (!S.nsfwOnay) S.nsfwOnay = {};
+    S.nsfwOnay[gid + ':' + anahtar] = true;
+    if (kalici) {
+      try { localStorage.setItem('nsfwOnay:' + gid + ':' + anahtar, '1'); } catch (e) {}
+    }
+  }
+
+  function nsfwUyariGoster(gid, kanal, tur) {
+    var anahtar = (tur === 'grup') ? '*' : (kanal || '');
+    S.nsfwAktif = { gid: gid, tur: tur };
+    var ek = document.getElementById('ekran-sohbet');
+    if (ek) ek.classList.add('nsfw-gizli');
+    var ad = (tur === 'grup') ? 'grup' : 'kanal';
+    panel('<h3>🔞 NSFW — 18+ içerik</h3>' +
+      '<div class="ipucu">Bu ' + ad + ' <b>NSFW (18+ / uygunsuz içerik)</b> olarak işaretlenmiş. ' +
+      'Devam etmek için onaylaman gerekiyor.</div>' +
+      '<label class="secim"><input type="checkbox" id="p-nsfw-tekrarlama"> Bu ' + ad +
+      ' için uyarıyı bir daha gösterme</label>' +
+      '<div class="dugme-satir"><button id="p-nsfw-geri">Geri dön</button>' +
+      '<button class="birincil" id="p-nsfw-devam">18+ onaylıyorum, devam et</button></div>');
+    $('#p-nsfw-geri').addEventListener('click', function () {
+      S.nsfwAktif = null;
+      var ek2 = document.getElementById('ekran-sohbet');
+      if (ek2) ek2.classList.remove('nsfw-gizli');
+      panelKapat();
+      if (tur === 'grup') { gorunum = 'dm'; cizRay(); cizYan(); }
+      else { ekranGoster('ana'); S.sohbet = null; S.kanal = ''; }
+    });
+    $('#p-nsfw-devam').addEventListener('click', function () {
+      var kalici = false;
+      try {
+        var cb = document.getElementById('p-nsfw-tekrarlama');
+        kalici = !!(cb && cb.checked);
+      } catch (e) {}
+      nsfwOnayla(gid, anahtar, kalici);
+      S.nsfwAktif = null;
+      var ek2 = document.getElementById('ekran-sohbet');
+      if (ek2) ek2.classList.remove('nsfw-gizli');
+      panelKapat();
+    });
+  }
+
+  function nsfwGrupKontrol(gid) {
+    var grs = S.sohbetler.filter(function (x) { return x.id === gid; })[0];
+    if (grs && grs.nsfw && !nsfwOnayli(gid, '*')) nsfwUyariGoster(gid, '', 'grup');
+  }
+
+  function nsfwKontrol(gid, kanal, s) {
+    var grs = S.sohbetler.filter(function (x) { return x.id === gid; })[0];
+    if (grs && grs.nsfw) {
+      if (nsfwOnayli(gid, '*')) return;
+      nsfwUyariGoster(gid, '', 'grup');
+      return;
+    }
+    var kl = S.kanallar || S.kanalOnbellek[gid] || [];
+    var ak = kl.filter(function (x) { return ((x.ad === 'genel') ? '' : x.id) === (kanal || ''); })[0];
+    if (ak && ak.nsfw && !nsfwOnayli(gid, kanal || '')) {
+      nsfwUyariGoster(gid, kanal || '', 'kanal');
     }
   }
 
@@ -1860,7 +1941,9 @@
         var ust0 = kl0.filter(function (x) { return x.id === ak0.ust; })[0];
         baslik = (ust0 ? ust0.ad + ' › ' : '') + ak0.ad;
       }
-      $('#sohbet-ad').textContent = '# ' + baslik;
+      var grsN2 = S.sohbetler.filter(function (x) { return x.id === s.id; })[0];
+      var nsfwBaslik = (grsN2 && grsN2.nsfw) || (ak0 && ak0.nsfw);
+      $('#sohbet-ad').textContent = (nsfwBaslik ? '🔞 ' : '') + '# ' + baslik;
       var grs = S.sohbetler.filter(function (x) { return x.id === s.id; })[0];
       var gresim = grs && grs.resim;
       if (gresim) {
@@ -1948,11 +2031,13 @@
     metinKutu.value = taslakOku(id, S.kanal);
     metinBoyutla();
     sohbetUstCiz(s);
+    if (s.tip === 'grup') nsfwKontrol(id, S.kanal, s);
     if (s.tip === 'grup') kanallariYukle(id, function () {
-      if (S.sohbet === id) sohbetUstCiz(s);
+      if (S.sohbet === id) { sohbetUstCiz(s); nsfwKontrol(id, S.kanal, s); }
     });
     mesajlariYukle(true).then(function () {
       kanallariCiz(s);
+      if (s.tip === 'grup') nsfwKontrol(id, S.kanal, s);
     });
     cagir('okundu', { a: id, b: S.kanal });
   }
@@ -2854,6 +2939,12 @@
       if (yoneticiM) {
         h += '<div class="dugme-satir"><button id="p-grup-foto">🖼 Grup fotoğrafı</button>' +
           ((grsM && grsM.resim) ? '<button id="p-grup-foto-sil">Kaldır</button>' : '') + '</div>';
+        h += '<div class="dugme-satir"><button id="p-grup-nsfw">' +
+          ((grsM && grsM.nsfw) ? '🔞 Grup NSFW işaretini kaldır' : '🔞 Grubu NSFW işaretle') + '</button></div>';
+        if (akM && akM.ad !== 'genel') {
+          h += '<div class="dugme-satir"><button id="p-kanal-nsfw">' +
+            (akM.nsfw ? '🔞 Bu kanalın NSFW işaretini kaldır' : '🔞 Bu kanalı NSFW işaretle') + '</button></div>';
+        }
       }
       if (yoneticiM && akM && akM.ad !== 'genel') {
         h += '<div class="dugme-satir"><button class="tehlike" id="p-kanal-sil" ' +
@@ -2893,6 +2984,33 @@
         cagir('grupResimKaldir', { a: S.sohbet }).then(function (r) {
           toast(r.ok ? (r.mesaj || 'Grup fotoğrafı kaldırıldı') : (r.hata || 'Kaldırılamadı'));
           yukleAna();
+        });
+      });
+      var gn = document.getElementById('p-grup-nsfw');
+      if (gn) gn.addEventListener('click', function () {
+        var gidN = S.sohbet;
+        var grsN = S.sohbetler.filter(function (x) { return x.id === gidN; })[0];
+        var on = !(grsN && grsN.nsfw);
+        panelKapat();
+        cagir('grupNsfwAyarla', { a: gidN, on: on }).then(function (r) {
+          toast(r.ok ? (r.mesaj || (on ? 'Grup NSFW işaretlendi' : 'İşaret kaldırıldı')) : (r.hata || 'Değiştirilemedi'));
+          if (r.ok) yukleAna();
+        });
+      });
+      var kn = document.getElementById('p-kanal-nsfw');
+      if (kn) kn.addEventListener('click', function () {
+        var gidN = S.sohbet;
+        var klN = S.kanallar || S.kanalOnbellek[gidN] || [];
+        var akN = klN.filter(function (x) { return ((x.ad === 'genel') ? '' : x.id) === (S.kanal || ''); })[0];
+        if (!akN) { panelKapat(); return; }
+        var on = !akN.nsfw;
+        panelKapat();
+        cagir('kanalNsfwAyarla', { a: gidN, b: akN.id, on: on }).then(function (r) {
+          toast(r.ok ? (r.mesaj || (on ? 'Kanal NSFW işaretlendi' : 'İşaret kaldırıldı')) : (r.hata || 'Değiştirilemedi'));
+          if (r.ok) {
+            delete S.kanalOnbellek[gidN];
+            kanallariYukle(gidN, function () { if (gorunum === gidN) cizYan(); });
+          }
         });
       });
       var kgs = document.getElementById('p-grup-sil-all');

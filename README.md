@@ -55,6 +55,12 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
   Dalı **yalnız grup yöneticisi** açar; dalın görünürlük/yazma izni kayıtlı değilse **üst kanaldan
   devralınır**. Dalın mesajları kendi akar, yan sütunda kanalın altında girintili görünür
   (başlık: `# duyuru › dal-adı`). Yeni `grup_dal` sinyali de yalnız kurucudan gelirse kabul edilir.
+- **NSFW (18+) işareti**: grup ya da kanal (ör. “18+”, “uygunsuz”) olarak işaretlenebilir
+  (sohbet başlığı ⋮ → 🔞). İşaretli kanala/gruba girince **18+ uyarısı** çıkar; kabul etmeden içerik
+  bulanık kalır. Uyarıda “Bu kanal/grup için uyarıyı bir daha gösterme” kutusu vardır (onay
+  `localStorage`'da tutulur). Yalnız grup yöneticisi işaretleyebilir; `grup_nsfw` ve
+  `grup_kanal_izin` (nsfw alanı) sinyalleriyle üyelere yayılır; dal, üst kanalın işaretini devralır.
+  Yan sütunda/başlıkta 🔞 görünür.
 - **Grup fotoğrafı (yönetici)**: sohbet başlığı ⋮ → 🖼 Grup fotoğrafı (ve "Kaldır"). Seçilen görsel
   200×200 JPEG'e küçültülüp `data:image/jpeg;base64,…` olarak saklanır, imzalı `grup_resim` sinyaliyle
   üyelere yayılır; ray simgesinde, yan sütun başlığında ve sohbet başlığında görünür. Yeni katılan

@@ -101,6 +101,9 @@ sıfırlanır ve uyarı şeridi çıkar (birebir sohbette "güvenlik numarası d
 - **Grup geçmişi (2.8.0)**: `grup_gecmis` sinyali yalnız grubun **üyesi** olan bir göndericiden
   kabul edilir; alıcı her mesajı yalnız o kişinin görebildiği kanallardan alır (`kanalGorunur`).
   Var olan mesaj id'leri yeniden yazılmaz (idempotent).
+- **NSFW işareti (2.8.6)**: `grup_nsfw_<gid>` ve `kanal_nsfw_<gid>_<kanal>` ayarları kasa anahtarıyla
+  şifreli saklanır. `grup_nsfw` sinyali yalnız imzalı kurucudan kabul edilir; kanal işareti mevcut
+  `grup_kanal_izin` sinyalinin `nsfw` alanıyla taşınır (o sinyal de yalnız imzalı kurucudan geçer).
 - **Grup fotoğrafı (2.8.4)**: `grup_resim` sinyali yalnız **imzalı kurucudan** (`fs`) kabul edilir;
   içerik `data:image/…` (≤400 KB) olmalıdır. Kayıt `grup_resim_<gid>` ayarında (SQLite `ayar`,
   düz metin — görsel kamuya açık bir simgedir). Görsel 200×200 JPEG'e küçültülür.

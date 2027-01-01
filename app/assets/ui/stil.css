@@ -527,6 +527,12 @@ html.video-arama .arama-dugmeler { margin-top: 22px; }
 .yasli-secim .mini { flex: 1 1 30%; }
 .uye-secim { max-height: 220px; overflow-y: auto; margin-bottom: 10px; }
 .kanal-kilit { font-size: 11px; opacity: .75; }
+.kanal-nsfw { font-size: 11px; opacity: .9; }
+/* NSFW uyarı onaylanmadan sohbet içeriği bulanık ve dokunulamaz */
+#ekran-sohbet.nsfw-gizli #mesaj-alani, #ekran-sohbet.nsfw-gizli .giris-cubugu,
+#ekran-sohbet.nsfw-gizli #yanit-cubugu, #ekran-sohbet.nsfw-gizli #duzenleme-cubugu {
+  filter: blur(14px); pointer-events: none; user-select: none;
+}
 
 /* 1.8.0: mesaj düzenleme, bekleyen dosya, küçültülmüş arama, GIF */
 .balon .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

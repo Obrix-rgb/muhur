@@ -1142,6 +1142,8 @@ public final class Cekirdek implements Ag.Dinleyici {
             depo.yonetimYaz(kanalIzinYolu(gid, kid), Json.yaz(iz));
         } catch (Throwable ignored) {
         }
+        // NSFW işareti aynı sinyalle taşınıyor; varsa ayrı ayar olarak yaz, yoksa dokunma.
+        if (m.containsKey("nsfw")) kanalNsfwYaz(gid, kid, Json.alBool(m, "nsfw", false));
     }
 
     /** Grubun kurucusu (kayıtlı değilse davranışı engellemeyen yerel sahip). */
@@ -1232,6 +1234,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             String ad = String.valueOf(k.get("ad"));
             Map<String, Object> iz = kanalIzinOku(gid, kid);
             l.add(Json.nesne("id", kid, "ad", ad, "ust", k.get("ust") == null ? "" : k.get("ust"),
+                    "nsfw", kanalNsfw(gid, kid),
                     "g", iz.get("g"), "gc", iz.get("gc"), "y", iz.get("y"), "yc", iz.get("yc")));
         }
         return l;
@@ -1254,10 +1257,95 @@ public final class Cekirdek implements Ag.Dinleyici {
             m.put("gc", iz.get("gc"));
             m.put("yc", iz.get("yc"));
             m.put("yazabilir", kanalYazabilir(gid, kid, ben));
+            m.put("nsfw", kanalNsfw(gid, kid));
             m.put("okunmamis", depo.okunmamisSayi(gid, mesajKanal(gid, kid)));
             l.add(m);
         }
         return l;
+    }
+
+    // ---------------- NSFW (18+) işareti -------------
+
+    private String kanalNsfwYolu(String gid, String kid) {
+        return "kanal_nsfw_" + gid + "_" + kanalKisaAd(gid, kid);
+    }
+
+    /** Kanal NSFW mi? Dalın kendi kaydı yoksa üst kanaldan devralır. */
+    public boolean kanalNsfw(String gid, String kid) {
+        String v = depo.yonetimOku(kanalNsfwYolu(gid, kid), "");
+        if ("1".equals(v)) return true;
+        if ("0".equals(v)) return false;
+        String ust = kanalUstBul(gid, kid);
+        if (!ust.isEmpty() && !ust.equals(kid)) return kanalNsfwDerin(gid, ust, 1);
+        return false;
+    }
+
+    private boolean kanalNsfwDerin(String gid, String kid, int derinlik) {
+        String v = depo.yonetimOku(kanalNsfwYolu(gid, kid), "");
+        if ("1".equals(v)) return true;
+        if ("0".equals(v)) return false;
+        if (derinlik > 3) return false;
+        String ust = kanalUstBul(gid, kid);
+        if (!ust.isEmpty() && !ust.equals(kid)) return kanalNsfwDerin(gid, ust, derinlik + 1);
+        return false;
+    }
+
+    private void kanalNsfwYaz(String gid, String kid, boolean on) {
+        try {
+            depo.yonetimYaz(kanalNsfwYolu(gid, kid), on ? "1" : "0");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public boolean grupNsfw(String gid) {
+        return "1".equals(depo.yonetimOku("grup_nsfw_" + gid, ""));
+    }
+
+    private void grupNsfwYaz(String gid, boolean on) {
+        try {
+            depo.yonetimYaz("grup_nsfw_" + gid, on ? "1" : "");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Kanal NSFW işaretini değiştirir (yalnız grup yöneticisi); üyelere sinyalle yayılır. */
+    public Map<String, Object> kanalNsfwAyarla(String gid, String kid, boolean on) {
+        if (!acik) return hata("Oturum kapalı");
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (!grupSahibiMi(gid)) return hata("NSFW işaretini yalnız grup yöneticisi değiştirebilir");
+        String gercek = kanalIdCoz(gid, kid);
+        if (gercek.isEmpty()) return hata("Kanal bulunamadı");
+        kanalNsfwYaz(gid, gercek, on);
+        Map<String, Object> iz = kanalIzinOku(gid, gercek);
+        if (ag != null) {
+            for (String uid : uyeListesi(String.valueOf(s.get("uyeler")))) {
+                if (uid.equals(kimlik.uid)) continue;
+                ag.gonder(uid, Json.nesne("t", "grup_kanal_izin", "gid", gid, "kid", gercek,
+                        "g", iz.get("g"), "gc", iz.get("gc"), "y", iz.get("y"), "yc", iz.get("yc"),
+                        "nsfw", on, "fs", kurucuImzasi(gid)));
+            }
+        }
+        yenile();
+        return basarili(on ? "Kanal NSFW (18+) olarak işaretlendi" : "Kanal NSFW işareti kaldırıldı");
+    }
+
+    /** Grup NSFW işaretini değiştirir (yalnız grup yöneticisi); üyelere sinyalle yayılır. */
+    public Map<String, Object> grupNsfwAyarla(String gid, boolean on) {
+        if (!acik) return hata("Oturum kapalı");
+        Map<String, Object> s = sohbetOku(gid);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (!grupSahibiMi(gid)) return hata("NSFW işaretini yalnız grup yöneticisi değiştirebilir");
+        grupNsfwYaz(gid, on);
+        if (ag != null) {
+            for (String uid : uyeListesi(String.valueOf(s.get("uyeler")))) {
+                if (uid.equals(kimlik.uid)) continue;
+                ag.gonder(uid, Json.nesne("t", "grup_nsfw", "gid", gid, "on", on,
+                        "ad", String.valueOf(s.get("ad")), "fs", kurucuImzasi(gid)));
+            }
+        }
+        yenile();
+        return basarili(on ? "Grup NSFW (18+) olarak işaretlendi" : "Grup NSFW işareti kaldırıldı");
     }
 
     // ---------------- geçici susturma (15 dk mesaj yazamaz) ----------------
@@ -1572,6 +1660,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             ag.gonder(uid, Json.nesne("t", "grup_katil_onay", "gid", gid,
                     "ad", String.valueOf(s.get("ad")), "f", kurucu, "fs", kurucuImzasi(gid),
                     "u", us, "kanallar", kanalListesiIzinli(gid),
+                    "nsfw", grupNsfw(gid),
                     "resim", depo.ayar("grup_resim_" + gid, "")));
             grupUyeleriYayinla(gid);
             grupGecmisGonder(gid, uid);
@@ -1805,13 +1894,16 @@ public final class Cekirdek implements Ag.Dinleyici {
             if (f.exists()) f.delete();
         }
         for (Map<String, Object> k : depo.kanallar(gid)) {
-            try { depo.yonetimYaz(kanalIzinYolu(gid, String.valueOf(k.get("id"))), ""); } catch (Throwable ignored) {}
+            String kid0 = String.valueOf(k.get("id"));
+            try { depo.yonetimYaz(kanalIzinYolu(gid, kid0), ""); } catch (Throwable ignored) {}
+            try { depo.yonetimYaz(kanalNsfwYolu(gid, kid0), ""); } catch (Throwable ignored) {}
         }
         depo.sohbetTamSil(gid);
         try {
             depo.yonetimYaz("grup_kurucu_" + gid, "");
             depo.yonetimYaz("grup_ban_" + gid, "");
             depo.yonetimYaz("sustur_" + gid, "");
+            depo.yonetimYaz("grup_nsfw_" + gid, "");
         } catch (Throwable ignored) {}
         depo.ayarYaz("grup_resim_" + gid, "");
     }
@@ -1922,6 +2014,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             if (ag != null) ag.gonder(uid, Json.nesne("t", "grup_kanal", "gid", sohbet,
                     "kid", id, "ad", ad.trim(),
                     "g", iz.get("g"), "gc", iz.get("gc"), "y", iz.get("y"), "yc", iz.get("yc"),
+                    "nsfw", kanalNsfw(sohbet, id),
                     "fs", kurucuImzasi(sohbet)));
         }
         yenile();
@@ -2034,6 +2127,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             case "grup_davet_kabul":
             case "grup_davet_red":
             case "grup_davet_iptal":
+            case "grup_nsfw":
             case "grup_katil":
             case "grup_uye_bilgi":
             case "grup_at":
@@ -2141,6 +2235,16 @@ public final class Cekirdek implements Ag.Dinleyici {
                 String gid = Json.al(m, "gid", "");
                 depo.grupDavetSil(gid, uid);
                 olay("toast", (nick == null ? "Kişi" : nick) + " grup davetini reddetti");
+                yenile();
+                break;
+            }
+            case "grup_nsfw": {
+                // Grup NSFW işareti: yalnız imzalı kurucudan gelen değişiklik geçerli.
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty() || sohbetOku(gid) == null) return;
+                String kurucu = yoneticiKurucu(gid, uid, m, pub);
+                if (kurucu.isEmpty() || !uid.equals(kurucu)) return;
+                grupNsfwYaz(gid, Json.alBool(m, "on", false));
                 yenile();
                 break;
             }
@@ -2494,6 +2598,8 @@ public final class Cekirdek implements Ag.Dinleyici {
                 if (!grFoto.isEmpty() && grFoto.startsWith("data:image/") && grFoto.length() <= 400000) {
                     depo.ayarYaz("grup_resim_" + gid, grFoto);
                 }
+                // Grup NSFW işareti de onayla birlikte gelir
+                if (m.containsKey("nsfw")) grupNsfwYaz(gid, Json.alBool(m, "nsfw", false));
                 depo.ayarYaz("katilma_bekle_" + gid, "");
                 List<Object> tum = new ArrayList<>();
                 tum.add(kimlik.uid);

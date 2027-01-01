@@ -234,14 +234,16 @@ const SUNUCU = {
   }),
   istekler: () => ({ ok: true, liste: [] }),
   kanallar: () => ({ ok: true, liste: [
-    { id: 'g_1_genel', ad: 'genel', ust: '', g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true, okunmamis: 0 },
-    { id: 'g_1_duyuru', ad: 'duyuru', ust: '', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false, okunmamis: 3 },
-    { id: 'g_1_duyuru_dal', ad: 'dal-test', ust: 'g_1_duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false, okunmamis: 0 }
+    { id: 'g_1_genel', ad: 'genel', ust: '', nsfw: false, g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true, okunmamis: 0 },
+    { id: 'g_1_duyuru', ad: 'duyuru', ust: '', nsfw: false, g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false, okunmamis: 3 },
+    { id: 'g_1_duyuru_dal', ad: 'dal-test', ust: 'g_1_duyuru', nsfw: false, g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false, okunmamis: 0 },
+    { id: 'g_1_nsfw', ad: 'nsfw-kanal', ust: '', nsfw: true, g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true, okunmamis: 0 }
   ] }),
   mesajlar: () => ({ ok: true, liste: [], kanallar: [
-    { id: 'g_1_genel', ad: 'genel', ust: '', g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true },
-    { id: 'g_1_duyuru', ad: 'duyuru', ust: '', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false },
-    { id: 'g_1_duyuru_dal', ad: 'dal-test', ust: 'g_1_duyuru', g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false }
+    { id: 'g_1_genel', ad: 'genel', ust: '', nsfw: false, g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true },
+    { id: 'g_1_duyuru', ad: 'duyuru', ust: '', nsfw: false, g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false },
+    { id: 'g_1_duyuru_dal', ad: 'dal-test', ust: 'g_1_duyuru', nsfw: false, g: 'herkes', gc: [], y: 'yonetici', yc: [], yazabilir: false },
+    { id: 'g_1_nsfw', ad: 'nsfw-kanal', ust: '', nsfw: true, g: 'herkes', gc: [], y: 'herkes', yc: [], yazabilir: true }
   ], kurucu: true }),
   kanalSil: () => ({ ok: true, mesaj: 'Kanal ve içeriği silindi' }),
   grupSil: () => ({ ok: true, mesaj: 'Grup ve tüm verileri silindi: Kale' }),
@@ -252,6 +254,8 @@ const SUNUCU = {
   baglantiAc: () => ({ ok: true, mesaj: 'Bağlantı açıldı' }),
   grupResimSec: () => ({ ok: true }),
   grupResimKaldir: () => ({ ok: true, mesaj: 'Grup fotoğrafı kaldırıldı' }),
+  grupNsfwAyarla: () => ({ ok: true, mesaj: 'Grup NSFW (18+) olarak işaretlendi' }),
+  kanalNsfwAyarla: () => ({ ok: true, mesaj: 'Kanal NSFW (18+) olarak işaretlendi' }),
   dalEkle: () => ({ ok: true, mesaj: 'Dal oluşturuldu: taslak', id: 'g_1_duyuru_taslak' }),
   aramaDurum: () => ({ ok: true, arama: {} }),
   okundu: () => ({ ok: true }),
@@ -425,6 +429,28 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
     'yönetici: "grup fotoğrafı" düğmesi var');
   ok(getir('#panel').innerHTML.indexOf('p-grup-foto-sil') >= 0,
     'grup fotoğrafı varken "Kaldır" düğmesi var');
+  ok(getir('#panel').innerHTML.indexOf('p-grup-nsfw') >= 0,
+    'yönetici: "Grubu NSFW işaretle" düğmesi var');
+  ok(getir('#panel').innerHTML.indexOf('p-kanal-nsfw') >= 0,
+    'yönetici: "Bu kanalı NSFW işaretle" düğmesi var');
+  const onceNsfw = cagrilanlar.length;
+  getir('#p-grup-nsfw').click();
+  await bekle(40);
+  ok(cagrilanlar.slice(onceNsfw).indexOf('grupNsfwAyarla') >= 0, 'grup NSFW → grupNsfwAyarla çağrıldı');
+  ok(cagriArg.grupNsfwAyarla.a === 'g_1' && cagriArg.grupNsfwAyarla.on === true,
+    'grupNsfwAyarla: doğru grup + on=true');
+  // menüyü tekrar açıp kanal NSFW düğmesini dene
+  getir('#btn-sohbet-menu').click();
+  await bekle(40);
+  const onceNK = cagrilanlar.length;
+  getir('#p-kanal-nsfw').click();
+  await bekle(40);
+  ok(cagrilanlar.slice(onceNK).indexOf('kanalNsfwAyarla') >= 0, 'kanal NSFW → kanalNsfwAyarla çağrıldı');
+  ok(cagriArg.kanalNsfwAyarla.b === 'g_1_duyuru' && cagriArg.kanalNsfwAyarla.on === true,
+    'kanalNsfwAyarla: doğru kanal + on=true');
+  // menüyü geri aç (fotoğraf testi için)
+  getir('#btn-sohbet-menu').click();
+  await bekle(40);
   const onceFoto = cagrilanlar.length;
   getir('#p-grup-foto').click();
   await bekle(40);
@@ -1111,6 +1137,33 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
       getir('#p-kapat').click();
       await bekle(20);
     }
+  }
+
+  // ---- NSFW (18+) işareti: kanala girerken uyarı + "bir daha gösterme" ----
+  getir('#ray-dm').click();
+  await bekle(40);
+  const snBtnN = secimler('#ray-sunucular [data-sunucu]')[0];
+  if (snBtnN) { snBtnN.click(); await bekle(80); }
+  ok(getir('#fx-yan-icerik').innerHTML.indexOf('kanal-nsfw') >= 0,
+    'NSFW kanalında 🔞 işareti yan sütunda görünüyor');
+  const nsfwKanalDgm = secimler('#fx-yan-icerik [data-kanal]')
+    .filter((x) => x.getAttribute('data-kanal') === 'g_1_nsfw')[0];
+  ok(!!nsfwKanalDgm, 'NSFW kanal düğmesi bulundu');
+  if (nsfwKanalDgm) {
+    nsfwKanalDgm.click();
+    await bekle(140);
+    ok(getir('#panel').innerHTML.indexOf('NSFW — 18+') >= 0, 'NSFW uyarı paneli açıldı');
+    ok(getir('#ekran-sohbet').classList.contains('nsfw-gizli') === true,
+      'onaylanmadan sohbet içeriği bulanık (nsfw-gizli)');
+    ok(getir('#panel').innerHTML.indexOf('p-nsfw-tekrarlama') >= 0,
+      '"bir daha gösterme" onay kutusu var');
+    getir('#p-nsfw-tekrarlama').checked = true;
+    getir('#p-nsfw-devam').click();
+    await bekle(40);
+    ok(getir('#ekran-sohbet').classList.contains('nsfw-gizli') === false,
+      '"Devam et" → bulanıklık kalktı');
+    ok(yerelDepo.get('nsfwOnay:g_1:g_1_nsfw') === '1',
+      '"bir daha gösterme" → kalıcı onay yazıldı');
   }
 
   console.log('\nSONUC: ' + gecen + ' gecti, ' + kalan + ' kaldi');

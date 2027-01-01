@@ -78,6 +78,7 @@ public final class Kopru {
                     if ("grup".equals(String.valueOf(x.get("tip")))) {
                         String r = cek.depo.ayar("grup_resim_" + x.get("id"), "");
                         if (r != null && !r.isEmpty()) x.put("resim", r);
+                        x.put("nsfw", cek.grupNsfw(String.valueOf(x.get("id"))));
                     }
                 }
                 m.put("liste", l);
@@ -228,6 +229,10 @@ public final class Kopru {
                 return Cekirdek.basarili("");
             case "grupResimKaldir":
                 return cek.grupResimKaldir(s1);
+            case "kanalNsfwAyarla":
+                return cek.kanalNsfwAyarla(s1, s2, Json.alBool(a, "on", false));
+            case "grupNsfwAyarla":
+                return cek.grupNsfwAyarla(s1, Json.alBool(a, "on", false));
             case "kanallar": {
                 Map<String, Object> m = Cekirdek.basarili("");
                 m.put("liste", cek.gorunurKanallar(s1));
