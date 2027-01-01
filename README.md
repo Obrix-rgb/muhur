@@ -62,6 +62,11 @@ eşten eşe akar; her paket ayrıca AES-256-GCM ile şifrelenir.
 - **Kanal izinleri (yönetici)**: her kanal için görünürlük (herkes / yalnız yönetici / seçili üyeler)
   ve yazma izni ayrı ayrı ayarlanır; değişiklikler gruptaki herkese yayınlanır, yetkisiz yazılan
   mesajlar karşı tarafta kabul edilmez. Görünmeyen kanallar yan sütunda hiç görünmez.
+- **Üye panelinde davet**: davet edilebilecek kişi satırına **dokunmak yalnız profili açar**;
+  davet göndermek için satırdaki **＋ Davet** düğmesine basmak gerekir. Gönderilen davetler
+  üyeler listesinde "davet gönderildi" olarak görünür ve yanındaki **↩️ Geri al** ile geri alınır
+  (`grupDavetGeriAl` → davetlinin isteği silinir, `grup_davet_iptal` gider). Üye daveti de artık
+  yalnız grup yöneticisine açık.
 - **Kullanıcı profili**: üyeye/kişiye dokununca takma ad, 11 haneli hesap numarası, çevrimiçi
   durumu ve ortak gruplar; oradan mesaj gönderme, sesli/görüntülü arama ve (yönetici isen)
   susturma/atma/banlama.

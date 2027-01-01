@@ -3288,6 +3288,10 @@
             '<button class="mini" data-at="' + kacis(m.uid) + '">At</button>' +
             '<button class="mini tehlike" data-ban="' + kacis(m.uid) + '">Ban</button></span>';
         }
+        if (r.benKurucu && !m.ben && m.durum === 'davet gönderildi') {
+          yonet = '<span class="uye-dgm"><button class="mini" data-davet-geri="' + kacis(m.uid) +
+            '">↩️ Geri al</button></span>';
+        }
         h += '<div class="satir">' +
           '<div class="avatar kucuk" style="background:' + renk(m.uid) + '">' +
           kacis(bas(m.nick || m.uid)) + '</div>' +
@@ -3298,7 +3302,11 @@
           (m.susturma ? ' · 🔇 ' + Math.ceil(m.susturma / 60) + ' dk' : '') + '</div></div>' +
           (m.cevrimici && !m.ben ? '<span class="nokta acik"></span>' : '') + yonet + '</div>';
       });
-      h += '<label style="margin-top:14px">Gruba üye ekle (davet gönderilir)</label>';
+      if (r.benKurucu) {
+        h += '<label style="margin-top:14px">Gruba üye ekle. Kişiye dokun: profil açılır; davet için ＋ Davet düğmesine bas.</label>';
+      } else {
+        h += '<label style="margin-top:14px">Gruba üye ekle (yalnız grup yöneticisi davet gönderebilir)</label>';
+      }
       var aday = S.kisiler.filter(function (k) {
         return Number(k.onay) === 1 && !uyeSet[k.uid] && k.uid !== S.uid;
       });
@@ -3306,12 +3314,13 @@
         h += '<div class="ipucu">Eklenebilecek kişi yok — tüm kişiler ya grupta ya da henüz davet bekliyor.</div>';
       }
       aday.forEach(function (k) {
-        h += '<div class="satir" data-ekle="' + kacis(k.uid) + '">' +
+        h += '<div class="satir" data-ekle-profil="' + kacis(k.uid) + '">' +
           '<div class="avatar kucuk" style="background:' + renk(k.uid) + '">' +
           kacis(bas(k.nick || k.kullanici)) + '</div>' +
           '<div class="satir-orta"><div class="satir-ad">' + kacis(k.nick || k.kullanici) + '</div>' +
           '<div class="satir-alt">' + kacis(k.uid) + '</div></div>' +
-          '<button class="mini vurgulu">＋ Davet</button></div>';
+          (r.benKurucu ? '<button class="mini vurgulu" data-ekle="' + kacis(k.uid) + '">＋ Davet</button>' : '') +
+          '</div>';
       });
       h += '<div class="satir" id="p-kodlu"><div class="satir-orta">' +
         '<div class="satir-ad">Davet koduyla üye ekle</div>' +
@@ -3347,11 +3356,27 @@
           });
         });
       });
-      $$('#panel [data-ekle]').forEach(function (el) {
+      $$('#panel [data-ekle-profil]').forEach(function (el) {
         el.addEventListener('click', function () {
+          profilPaneli(el.getAttribute('data-ekle-profil'), gid);
+        });
+      });
+      $$('#panel [data-ekle]').forEach(function (el) {
+        el.addEventListener('click', function (ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
           var uid = el.getAttribute('data-ekle');
           cagir('grupUyeDavet', { a: gid, b: uid }).then(function (x) {
             toast(x.ok ? (x.mesaj || 'Davet gönderildi') : (x.hata || 'Gönderilemedi'));
+            if (x.ok) uyePaneli(gid);
+          });
+        });
+      });
+      $$('#panel [data-davet-geri]').forEach(function (el) {
+        el.addEventListener('click', function (ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          var uid = el.getAttribute('data-davet-geri');
+          cagir('grupDavetGeriAl', { a: gid, b: uid }).then(function (x) {
+            toast(x.ok ? (x.mesaj || 'Davet geri alındı') : (x.hata || 'Geri alınamadı'));
             if (x.ok) uyePaneli(gid);
           });
         });

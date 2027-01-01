@@ -226,7 +226,10 @@ const SUNUCU = {
   }),
   kisiler: () => ({
     ok: true,
-    liste: [{ uid: 'ABCDE-FGHIJ', nick: 'Kartal', kullanici: '12345678901', onay: 1 }],
+    liste: [
+      { uid: 'ABCDE-FGHIJ', nick: 'Kartal', kullanici: '12345678901', onay: 1 },
+      { uid: 'KLMNO-PQRST', nick: 'Bora', kullanici: '12345678902', onay: 1 }
+    ],
     cevrimici: { 'ABCDE-FGHIJ': true }
   }),
   istekler: () => ({ ok: true, liste: [] }),
@@ -256,9 +259,12 @@ const SUNUCU = {
     ok: true, sayi: 2, uyeler: ['ABCDE-FGHIJ'], benKurucu: true, kurucu: 'ZZZZZ-YYYYY',
     liste: [
       { uid: 'ABCDE-FGHIJ', nick: 'Kartal', ben: false, cevrimici: true, durum: 'üye' },
-      { uid: 'ZZZZZ-YYYYY', nick: 'gölge', ben: true, cevrimici: true, durum: 'sen' }
+      { uid: 'ZZZZZ-YYYYY', nick: 'gölge', ben: true, cevrimici: true, durum: 'sen' },
+      { uid: 'KLMNO-PQRST', nick: 'Bora', ben: false, cevrimici: false, durum: 'davet gönderildi' }
     ]
   }),
+  grupDavetGeriAl: () => ({ ok: true, mesaj: 'Grup daveti geri alındı' }),
+  grupUyeDavet: () => ({ ok: true, mesaj: 'Grup daveti gönderildi' }),
   grupDavetKodu: () => ({ ok: true, kod: 'MHRG1KODU', ad: 'Kale', uye: 2 }),
   grubaKatil: () => ({ ok: true, mesaj: 'Kale grubuna katıldın', id: 'g_9' }),
   aramaGecmisi: () => ({ ok: true, liste: [
@@ -797,6 +803,67 @@ function bekle(ms) { return new Promise((r) => setTimeout(r, ms || 30)); }
   ok(getir('#panel').innerHTML.indexOf('data-at=') >= 0, 'üyeler panelinde At düğmesi (kurucu)');
   ok(getir('#panel').innerHTML.indexOf('data-profil=') >= 0, 'üye satırında profil bağlantısı var');
   ok(getir('#panel').innerHTML.indexOf('data-sustur=') >= 0, 'üyeler panelinde 🔇 sustur düğmesi var');
+  ok(getir('#panel').innerHTML.indexOf('data-davet-geri="KLMNO-PQRST"') >= 0,
+    'davet gönderildi satırında "Geri al" düğmesi var');
+  // davetli satırına tıklayınca da profil açılmalı
+  await bekle(20);
+  const davetliSatir = getir('#p-uye-KLMNO-PQRST');
+  ok(!!davetliSatir, 'davetli satırı profil düğümü bulundu');
+  if (davetliSatir) {
+    davetliSatir.click();
+    await bekle(80);
+    ok(getir('#panel').innerHTML.indexOf('Kullanıcı profili') >= 0,
+      'davet listesinden tıklayınca kullanıcı profili açıldı');
+    getir('#p-kapat').click();
+    await bekle(20);
+    getir('#yan-uyeler').click();
+    await bekle(80);
+  }
+  // "Geri al" → grupDavetGeriAl
+  const geriD = secimler('#panel [data-davet-geri]').filter(function (x) {
+    return x.getAttribute('data-davet-geri') === 'KLMNO-PQRST';
+  })[0];
+  ok(!!geriD, 'davet "Geri al" düğümü bulundu');
+  if (geriD) {
+    const onceGeri = cagrilanlar.length;
+    geriD.click();
+    await bekle(60);
+    ok(cagrilanlar.slice(onceGeri).indexOf('grupDavetGeriAl') >= 0,
+      'Geri al → grupDavetGeriAl çağrıldı');
+    ok(cagriArg.grupDavetGeriAl.b === 'KLMNO-PQRST', 'geri alma: doğru kişi');
+  }
+  // davet edilebilir kişi satırı: tıklamak DAVET GÖNDERMEZ, profil açar; davet için ＋ Davet
+  await bekle(40);
+  getir('#yan-uyeler').click();
+  await bekle(80);
+  const adaylar = secimler('#panel [data-ekle-profil]');
+  ok(adaylar.length >= 1, 'davet adayı satırı bulundu');
+  const onceDavet = cagrilanlar.length;
+  if (adaylar.length) {
+    adaylar[0].click();
+    await bekle(80);
+    ok(cagrilanlar.slice(onceDavet).indexOf('grupUyeDavet') < 0,
+      'aday satırına dokunmak davet GÖNDERMEZ');
+    ok(getir('#panel').innerHTML.indexOf('Kullanıcı profili') >= 0,
+      'aday satırına dokununca profil açıldı');
+    getir('#p-kapat').click();
+    await bekle(20);
+  }
+  getir('#yan-uyeler').click();
+  await bekle(80);
+  const davetDgm = secimler('#panel [data-ekle]')[0];
+  ok(!!davetDgm, '＋ Davet düğmesi bulundu');
+  if (davetDgm) {
+    const onceD = cagrilanlar.length;
+    davetDgm.click();
+    await bekle(60);
+    ok(cagrilanlar.slice(onceD).indexOf('grupUyeDavet') >= 0,
+      '＋ Davet → grupUyeDavet çağrıldı');
+  }
+  getir('#p-kapat').click();
+  await bekle(20);
+  getir('#yan-uyeler').click();
+  await bekle(80);
 
   // 2.3.2: dinleyiciler panel(h)'dan sonra bağlanmalı (önce bağlanınca DOM yok → tıklama ölü)
   const onceUs = cagrilanlar.length;

@@ -728,10 +728,11 @@ public final class Cekirdek implements Ag.Dinleyici {
         depo.grupDavetEkle(gid, uid);
     }
 
-    /** Gruba, mesajlaşılan bir kişiyi davet eder (üye ekleme isteği gönderir). */
+    /** Gruba, mesajlaşılan bir kişiyi davet eder (üye ekleme isteği gönderir). Yalnız grup yöneticisi. */
     public Map<String, Object> grupUyeDavet(String sohbet, String uid) {
         Map<String, Object> s = sohbetOku(sohbet);
         if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (!grupSahibiMi(sohbet)) return hata("Üye davetini yalnız grup yöneticisi gönderebilir");
         Map<String, Object> k = depo.kisiOku(uid);
         if (k == null) return hata("Kişi bulunamadı");
         if ((int) Json.alSayi(k, "onay", 0) != 1) {
@@ -742,6 +743,24 @@ public final class Cekirdek implements Ag.Dinleyici {
         grupDavetGonder(sohbet, uid);
         yenile();
         return basarili("Grup daveti gönderildi");
+    }
+
+    /** Gönderilen grup davetini geri alır: davetli cihazın isteğini kaldırır, kaydı siler. */
+    public Map<String, Object> grupDavetGeriAl(String sohbet, String uid) {
+        if (!acik) return hata("Oturum kapalı");
+        Map<String, Object> s = sohbetOku(sohbet);
+        if (s == null || !"grup".equals(String.valueOf(s.get("tip")))) return hata("Grup bulunamadı");
+        if (!grupSahibiMi(sohbet)) return hata("Daveti yalnız grup yöneticisi geri alabilir");
+        if (uid == null || uid.isEmpty()) return hata("Kişi belirtilmedi");
+        List<String> u = uyeListesi(String.valueOf(s.get("uyeler")));
+        if (u.contains(uid)) return hata("Bu kişi zaten grupta");
+        depo.grupDavetSil(sohbet, uid);
+        if (ag != null) {
+            ag.gonder(uid, Json.nesne("t", "grup_davet_iptal", "gid", sohbet,
+                    "ad", String.valueOf(s.get("ad"))));
+        }
+        yenile();
+        return basarili("Grup daveti geri alındı");
     }
 
     /** Davet koduyla gruba üye ekleme: kişiyi ekler (istek) ve grup daveti gönderir. */
@@ -2014,6 +2033,7 @@ public final class Cekirdek implements Ag.Dinleyici {
             case "grup_davet":
             case "grup_davet_kabul":
             case "grup_davet_red":
+            case "grup_davet_iptal":
             case "grup_katil":
             case "grup_uye_bilgi":
             case "grup_at":
@@ -2121,6 +2141,17 @@ public final class Cekirdek implements Ag.Dinleyici {
                 String gid = Json.al(m, "gid", "");
                 depo.grupDavetSil(gid, uid);
                 olay("toast", (nick == null ? "Kişi" : nick) + " grup davetini reddetti");
+                yenile();
+                break;
+            }
+            case "grup_davet_iptal": {
+                // Yönetici gönderdiği grup davetini geri aldı: isteği ve kaydı sil.
+                String gid = Json.al(m, "gid", "");
+                if (gid.isEmpty()) return;
+                depo.grupDavetSil(gid, kimlik.uid);
+                depo.istekSil(gid);
+                String ad = Json.al(m, "ad", "");
+                olay("toast", (ad.isEmpty() ? "Grup" : ad) + " daveti geri alındı");
                 yenile();
                 break;
             }

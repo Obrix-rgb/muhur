@@ -161,6 +161,8 @@ public final class Kopru {
             }
             case "grupUyeDavet":
                 return cek.grupUyeDavet(s1, s2);
+            case "grupDavetGeriAl":
+                return cek.grupDavetGeriAl(s1, s2);
             case "grupDavetKodla":
                 return cek.grupDavetKodla(s1, s2);
             case "grupDavetKodu":
